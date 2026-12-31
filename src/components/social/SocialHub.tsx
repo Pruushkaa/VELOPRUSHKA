@@ -1,0 +1,809 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  MessageSquare,
+  Newspaper,
+  RefreshCw,
+  User,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { getSavedServerUrl } from '../../services/auth';
+import { realtimeClient } from '../../services/realtime';
+import {
+  acceptFriendRequest,
+  addPostComment,
+  createPost,
+  declineFriendRequest,
+  deletePost,
+  deletePostComment,
+  fetchConversations,
+  fetchFeed,
+  fetchFriendsManage,
+  fetchMyProfile,
+  fetchUserProfile,
+  openConversation,
+  regenerateInviteCode,
+  removeFriend,
+  resolveInviteCode,
+  sendFriendRequest,
+  togglePostLike,
+  updateMyProfile,
+  updatePost,
+  uploadAvatar,
+} from '../../services/social';
+import type {
+  AuthSession,
+  ChatConversation,
+  PostRideCard,
+  SocialPost,
+  SocialProfile,
+} from '../../types';
+import { Avatar } from './Avatar';
+import { ChatsPanel } from './ChatsPanel';
+import { ChatWindow } from './ChatWindow';
+import { FriendsPanel } from './FriendsPanel';
+import { PhotoLightbox } from './PhotoLightbox';
+import { PostCard } from './PostCard';
+import { PostComposer } from './PostComposer';
+import { ProfileView } from './ProfileView';
+import { QrCodeModal } from './QrCodeModal';
+import { QrScannerModal } from './QrScannerModal';
+
+interface SocialHubProps {
+  session: AuthSession | null;
+  onSessionChange: (session: AuthSession | null) => void;
+  onOpenAccount: () => void;
+  pendingInviteCode?: string | null;
+  onClearPendingInvite?: () => void;
+  pendingChatPartnerId?: string | null;
+  onClearPendingChatPartner?: () => void;
+  onOpenLiveOnMap?: (userId: string) => void;
+}
+
+type HubTab = 'feed' | 'friends' | 'chats' | 'profile';
+
+export function SocialHub({
+  session,
+  onSessionChange,
+  onOpenAccount,
+  pendingInviteCode,
+  onClearPendingInvite,
+  pendingChatPartnerId,
+  onClearPendingChatPartner,
+  onOpenLiveOnMap,
+}: SocialHubProps) {
+  const [hubTab, setHubTab] = useState<HubTab>(
+    pendingChatPartnerId ? 'chats' : 'profile'
+  );
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [myProfile, setMyProfile] = useState<SocialProfile | null>(null);
+  const [myPosts, setMyPosts] = useState<SocialPost[]>([]);
+  const [feedPosts, setFeedPosts] = useState<SocialPost[]>([]);
+
+  const [viewingUserId, setViewingUserId] = useState<string | null>(null);
+  const [viewedProfile, setViewedProfile] = useState<SocialProfile | null>(null);
+  const [viewedPosts, setViewedPosts] = useState<SocialPost[]>([]);
+
+  const [friends, setFriends] = useState<SocialProfile[]>([]);
+  const [incoming, setIncoming] = useState<SocialProfile[]>([]);
+  const [outgoing, setOutgoing] = useState<SocialProfile[]>([]);
+
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [activeConversation, setActiveConversation] = useState<ChatConversation | null>(null);
+
+  const [qrOpen, setQrOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{ photos: string[]; index: number } | null>(null);
+
+  const [guestInviteProfile, setGuestInviteProfile] = useState<SocialProfile | null>(null);
+
+  const showNotice = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
+    setNotice({ type, text });
+    setTimeout(() => {
+      setNotice((cur) => (cur?.text === text ? null : cur));
+    }, 3200);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    if (!session) return;
+    setLoading(true);
+    try {
+      const [meRes, feedRes, friendsRes, chatsRes] = await Promise.all([
+        fetchMyProfile(session),
+        fetchFeed(session),
+        fetchFriendsManage(session),
+        fetchConversations(session),
+      ]);
+      setMyProfile(meRes.profile);
+      setMyPosts(meRes.posts);
+      setFeedPosts(feedRes.posts);
+      setFriends(friendsRes.friends);
+      setIncoming(friendsRes.incoming);
+      setOutgoing(friendsRes.outgoing);
+      setConversations(chatsRes.conversations);
+      if (chatsRes.session.accessToken !== session.accessToken) {
+        onSessionChange(chatsRes.session);
+      }
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Не удалось загрузить данные.', 'err');
+    } finally {
+      setLoading(false);
+    }
+  }, [session, onSessionChange, showNotice]);
+
+  useEffect(() => {
+    if (session) {
+      void loadAll();
+    }
+  }, [session?.user.id]);
+
+  // Handle /invite/:code when arriving from link
+  useEffect(() => {
+    if (!pendingInviteCode) return;
+    const serverUrl = session?.serverUrl || getSavedServerUrl();
+    resolveInviteCode(serverUrl, pendingInviteCode, session)
+      .then((profile) => {
+        if (!session) {
+          setGuestInviteProfile(profile);
+        } else if (profile.id === session.user.id) {
+          setViewingUserId(null);
+          setHubTab('profile');
+          onClearPendingInvite?.();
+        } else {
+          setViewingUserId(profile.id);
+          setViewedProfile(profile);
+          setHubTab('profile');
+          fetchUserProfile(session, profile.id)
+            .then((res) => {
+              setViewedProfile(res.profile);
+              setViewedPosts(res.posts);
+            })
+            .catch(() => {});
+          onClearPendingInvite?.();
+        }
+      })
+      .catch((err) => {
+        showNotice(err instanceof Error ? err.message : 'Ссылка-приглашение недействительна.', 'err');
+        onClearPendingInvite?.();
+      });
+  }, [pendingInviteCode, session, onClearPendingInvite, showNotice]);
+
+  const handleStartChat = useCallback(
+    async (partnerId: string) => {
+      if (!session) return;
+      try {
+        const res = await openConversation(session, partnerId);
+        if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+        setConversations((prev) => {
+          const exists = prev.some((c) => c.id === res.conversation.id);
+          return exists ? prev : [res.conversation, ...prev];
+        });
+        setActiveConversation(res.conversation);
+        setHubTab('chats');
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : 'Не удалось открыть диалог.', 'err');
+      }
+    },
+    [session, onSessionChange, showNotice]
+  );
+
+  // Open chat directly when navigated from Map marker popup
+  useEffect(() => {
+    if (!pendingChatPartnerId || !session) return;
+    void handleStartChat(pendingChatPartnerId);
+    onClearPendingChatPartner?.();
+  }, [pendingChatPartnerId, session, handleStartChat, onClearPendingChatPartner]);
+
+  // Realtime WS updates for presence, live status badges & chat previews
+  useEffect(() => {
+    if (!session) return;
+    const unsub = realtimeClient.subscribe((ev) => {
+      if (ev.type === 'presence') {
+        setFriends((prev) =>
+          prev.map((f) =>
+            f.id === ev.userId ? { ...f, isOnline: ev.isOnline, lastSeenAt: ev.lastSeenAt } : f
+          )
+        );
+        setViewedProfile((prev) =>
+          prev && prev.id === ev.userId
+            ? { ...prev, isOnline: ev.isOnline, lastSeenAt: ev.lastSeenAt }
+            : prev
+        );
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.partner.id === ev.userId
+              ? { ...c, partner: { ...c.partner, isOnline: ev.isOnline, lastSeenAt: ev.lastSeenAt } }
+              : c
+          )
+        );
+        setActiveConversation((prev) =>
+          prev && prev.partner.id === ev.userId
+            ? { ...prev, partner: { ...prev.partner, isOnline: ev.isOnline, lastSeenAt: ev.lastSeenAt } }
+            : prev
+        );
+      } else if (ev.type === 'live:update') {
+        setFriends((prev) =>
+          prev.map((f) => (f.id === ev.friend.userId ? { ...f, isLive: true } : f))
+        );
+        setViewedProfile((prev) =>
+          prev && prev.id === ev.friend.userId ? { ...prev, isLive: true } : prev
+        );
+      } else if (ev.type === 'live:stop') {
+        setFriends((prev) =>
+          prev.map((f) => (f.id === ev.userId ? { ...f, isLive: false } : f))
+        );
+        setViewedProfile((prev) =>
+          prev && prev.id === ev.userId ? { ...prev, isLive: false } : prev
+        );
+      } else if (ev.type === 'chat:message') {
+        const isViewingConv = activeConversation?.id === ev.conversationId && hubTab === 'chats';
+        setConversations((prev) => {
+          const exists = prev.find((c) => c.id === ev.conversationId);
+          if (!exists) {
+            void fetchConversations(session)
+              .then((r) => setConversations(r.conversations))
+              .catch(() => {});
+            return prev;
+          }
+          const updated: ChatConversation = {
+            ...exists,
+            lastMessage: ev.message,
+            updatedAt: ev.message.createdAt,
+            unreadCount:
+              ev.message.senderId !== session.user.id && !isViewingConv
+                ? exists.unreadCount + 1
+                : exists.unreadCount,
+          };
+          return [updated, ...prev.filter((c) => c.id !== ev.conversationId)];
+        });
+      }
+    });
+    return unsub;
+  }, [session, activeConversation?.id, hubTab]);
+
+  const totalUnread = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
+
+  const handleOpenProfile = useCallback(
+    async (userId: string) => {
+      if (!session) return;
+      if (userId === session.user.id) {
+        setViewingUserId(null);
+        setViewedProfile(null);
+        setViewedPosts([]);
+        setHubTab('profile');
+        return;
+      }
+      setViewingUserId(userId);
+      setHubTab('profile');
+      setLoading(true);
+      try {
+        const res = await fetchUserProfile(session, userId);
+        setViewedProfile(res.profile);
+        setViewedPosts(res.posts);
+        if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : 'Не удалось открыть профиль.', 'err');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [session, onSessionChange, showNotice]
+  );
+
+  const patchPostInLists = (updated: SocialPost) => {
+    setMyPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setFeedPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setViewedPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
+  const handleCreatePost = async (payload: {
+    text: string;
+    newPhotos: string[];
+    keepPhotos: string[];
+    rideCard: PostRideCard | null;
+  }) => {
+    if (!session) return;
+    const { post, session: next } = await createPost(session, {
+      text: payload.text,
+      photos: payload.newPhotos,
+      rideCard: payload.rideCard,
+    });
+    if (next.accessToken !== session.accessToken) onSessionChange(next);
+    setMyPosts((prev) => [post, ...prev]);
+    setFeedPosts((prev) => [post, ...prev]);
+    setMyProfile((prev) => (prev ? { ...prev, postsCount: prev.postsCount + 1 } : prev));
+    showNotice('Пост опубликован!');
+  };
+
+  const handleEditPost = async (
+    postId: string,
+    payload: {
+      text: string;
+      newPhotos: string[];
+      keepPhotos: string[];
+      rideCard: PostRideCard | null;
+    }
+  ) => {
+    if (!session) return;
+    const { post, session: next } = await updatePost(session, postId, {
+      text: payload.text,
+      keepPhotos: payload.keepPhotos,
+      newPhotos: payload.newPhotos,
+      rideCard: payload.rideCard,
+    });
+    if (next.accessToken !== session.accessToken) onSessionChange(next);
+    patchPostInLists(post);
+    showNotice('Пост обновлён.');
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    if (!session) return;
+    const next = await deletePost(session, postId);
+    if (next.accessToken !== session.accessToken) onSessionChange(next);
+    setMyPosts((prev) => prev.filter((p) => p.id !== postId));
+    setFeedPosts((prev) => prev.filter((p) => p.id !== postId));
+    setViewedPosts((prev) => prev.filter((p) => p.id !== postId));
+    setMyProfile((prev) =>
+      prev ? { ...prev, postsCount: Math.max(0, prev.postsCount - 1) } : prev
+    );
+    showNotice('Пост удалён.');
+  };
+
+  const handleToggleLike = async (postId: string) => {
+    if (!session) return;
+    const res = await togglePostLike(session, postId);
+    if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+    const apply = (list: SocialPost[]) =>
+      list.map((p) =>
+        p.id === postId ? { ...p, likesCount: res.likesCount, likedByMe: res.likedByMe } : p
+      );
+    setMyPosts(apply);
+    setFeedPosts(apply);
+    setViewedPosts(apply);
+  };
+
+  const handleAddComment = async (postId: string, text: string) => {
+    if (!session) return;
+    const res = await addPostComment(session, postId, text);
+    if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+    patchPostInLists(res.post);
+  };
+
+  const handleDeleteComment = async (postId: string, commentId: string) => {
+    if (!session) return;
+    const res = await deletePostComment(session, postId, commentId);
+    if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+    patchPostInLists(res.post);
+  };
+
+  const handleSendFriendRequest = async (targetUserId: string) => {
+    if (!session) return;
+    try {
+      const res = await sendFriendRequest(session, { targetUserId });
+      if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+      showNotice(res.message);
+      if (viewedProfile?.id === targetUserId) {
+        setViewedProfile((prev) =>
+          prev ? { ...prev, relationship: res.status, requestId: res.requestId } : prev
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Ошибка отправки заявки.', 'err');
+    }
+  };
+
+  const handleScanInviteCode = useCallback(
+    async (inviteCode: string) => {
+      if (!session) return;
+      try {
+        const res = await sendFriendRequest(session, { inviteCode });
+        if (res.session.accessToken !== session.accessToken) onSessionChange(res.session);
+        showNotice(res.message);
+        await loadAll();
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : 'Не удалось добавить по QR.', 'err');
+      }
+    },
+    [session, onSessionChange, showNotice, loadAll]
+  );
+
+  const handleAcceptRequest = async (requestId: string) => {
+    if (!session) return;
+    try {
+      const next = await acceptFriendRequest(session, requestId);
+      if (next.accessToken !== session.accessToken) onSessionChange(next);
+      showNotice('Теперь вы друзья!');
+      if (viewedProfile?.requestId === requestId) {
+        setViewedProfile((prev) =>
+          prev ? { ...prev, relationship: 'friends', friendsCount: prev.friendsCount + 1 } : prev
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Не удалось принять заявку.', 'err');
+    }
+  };
+
+  const handleDeclineRequest = async (requestId: string) => {
+    if (!session) return;
+    try {
+      const next = await declineFriendRequest(session, requestId);
+      if (next.accessToken !== session.accessToken) onSessionChange(next);
+      showNotice('Заявка отменена.');
+      if (viewedProfile?.requestId === requestId) {
+        setViewedProfile((prev) =>
+          prev ? { ...prev, relationship: 'none', requestId: null } : prev
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Не удалось отменить заявку.', 'err');
+    }
+  };
+
+  const handleRemoveFriend = async (userId: string) => {
+    if (!session) return;
+    try {
+      const next = await removeFriend(session, userId);
+      if (next.accessToken !== session.accessToken) onSessionChange(next);
+      showNotice('Удалён из друзей.');
+      if (viewedProfile?.id === userId) {
+        setViewedProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                relationship: 'none',
+                requestId: null,
+                friendsCount: Math.max(0, prev.friendsCount - 1),
+              }
+            : prev
+        );
+      }
+      await loadAll();
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Ошибка удаления.', 'err');
+    }
+  };
+
+  // Guest state (not logged in)
+  if (!session) {
+    return (
+      <div className="space-y-4">
+        {guestInviteProfile && (
+          <div className="vh-card p-5 text-center space-y-3">
+            <div className="flex justify-center">
+              <Avatar
+                serverUrl={getSavedServerUrl()}
+                src={guestInviteProfile.avatarUrl}
+                name={guestInviteProfile.displayName}
+                size="xl"
+              />
+            </div>
+            <div>
+              <h2 className="font-display text-xl font-bold" style={{ color: 'var(--vh-text)' }}>
+                {guestInviteProfile.displayName}
+              </h2>
+              <p className="text-xs mt-1" style={{ color: 'var(--vh-text-muted)' }}>
+                приглашает тебя в друзья в VELOPRUSHKA
+              </p>
+              {guestInviteProfile.bikeModel && (
+                <p className="text-[11px] mt-1 font-semibold" style={{ color: 'var(--vh-accent)' }}>
+                  {guestInviteProfile.bikeModel} · {Math.round(guestInviteProfile.totalKm)} км
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="w-full h-11 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2"
+              style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
+            >
+              <UserPlus className="w-4 h-4" /> Войти и добавить в друзья
+            </button>
+          </div>
+        )}
+
+        <div className="vh-card p-6 text-center space-y-3">
+          <div
+            className="w-14 h-14 mx-auto rounded-full flex items-center justify-center"
+            style={{ backgroundColor: 'var(--vh-accent-soft)', color: 'var(--vh-accent)' }}
+          >
+            <Users className="w-7 h-7" />
+          </div>
+          <h2 className="font-display text-2xl font-bold" style={{ color: 'var(--vh-text)' }}>
+            Сообщество
+          </h2>
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--vh-text-muted)' }}>
+            Войди в аккаунт, чтобы настроить профиль с аватаром, добавлять друзей по ссылке или
+            QR-коду, публиковать фото и смотреть ленту заездов.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="w-full h-11 rounded-2xl text-xs font-semibold"
+            style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
+          >
+            Войти или зарегистрироваться
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const isViewingOther = Boolean(viewingUserId && viewingUserId !== session.user.id);
+
+  return (
+    <div className="space-y-4">
+      {/* Sub-navigation bar */}
+      <div className="flex items-center gap-2">
+        <div className="flex-1 grid grid-cols-4 gap-1 p-1 rounded-2xl vh-surface-alt">
+          {(
+            [
+              { id: 'feed', label: 'Лента', icon: Newspaper },
+              { id: 'friends', label: 'Друзья', icon: Users, badge: incoming.length },
+              { id: 'chats', label: 'Чаты', icon: MessageSquare, badge: totalUnread },
+              { id: 'profile', label: 'Профиль', icon: User },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = hubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  if (tab.id === 'profile') {
+                    setViewingUserId(null);
+                  }
+                  if (tab.id === 'chats') {
+                    setActiveConversation(null);
+                  }
+                  setHubTab(tab.id);
+                }}
+                className="py-2 rounded-xl text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition relative"
+                style={{
+                  backgroundColor: active ? 'var(--vh-surface)' : 'transparent',
+                  color: active ? 'var(--vh-text)' : 'var(--vh-text-muted)',
+                }}
+              >
+                <Icon className="w-3.5 h-3.5" style={{ color: active ? 'var(--vh-accent)' : undefined }} />
+                <span>{tab.label}</span>
+                {'badge' in tab && tab.badge > 0 && (
+                  <span
+                    className="absolute top-1 right-1.5 min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-bold tabular-nums flex items-center justify-center"
+                    style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadAll()}
+          disabled={loading}
+          aria-label="Обновить"
+          className="w-10 h-10 rounded-2xl vh-surface-alt flex items-center justify-center shrink-0"
+          style={{ color: 'var(--vh-text-muted)' }}
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+
+      {/* Toast notice */}
+      {notice && (
+        <div
+          className="px-3.5 py-2.5 rounded-2xl text-xs font-semibold border"
+          style={{
+            backgroundColor: notice.type === 'ok' ? 'var(--vh-ok-soft)' : 'var(--vh-danger-soft)',
+            borderColor: notice.type === 'ok' ? 'var(--vh-ok)' : 'var(--vh-danger)',
+            color: notice.type === 'ok' ? 'var(--vh-ok)' : 'var(--vh-danger)',
+          }}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* FEED */}
+      {hubTab === 'feed' && (
+        <div className="space-y-3">
+          <PostComposer serverUrl={session.serverUrl} onSubmit={handleCreatePost} />
+          {feedPosts.length === 0 ? (
+            <div className="vh-card p-6 text-center text-xs space-y-1.5" style={{ color: 'var(--vh-text-muted)' }}>
+              <p className="font-semibold" style={{ color: 'var(--vh-text)' }}>
+                Лента пока пуста
+              </p>
+              <p>Добавь друзей или опубликуй первый пост выше.</p>
+            </div>
+          ) : (
+            feedPosts.map((post) => (
+              <PostCard
+                key={post.id}
+                serverUrl={session.serverUrl}
+                post={post}
+                onOpenAuthor={handleOpenProfile}
+                onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
+                onToggleLike={handleToggleLike}
+                onAddComment={handleAddComment}
+                onDeleteComment={handleDeleteComment}
+                onEditPost={handleEditPost}
+                onDeletePost={handleDeletePost}
+              />
+            ))
+          )}
+        </div>
+      )}
+
+      {/* FRIENDS */}
+      {hubTab === 'friends' && (
+        <FriendsPanel
+          session={session}
+          friends={friends}
+          incoming={incoming}
+          outgoing={outgoing}
+          loading={loading}
+          onOpenProfile={handleOpenProfile}
+          onOpenLiveOnMap={onOpenLiveOnMap}
+          onOpenScanner={() => setScannerOpen(true)}
+          onSendRequest={handleSendFriendRequest}
+          onAcceptRequest={handleAcceptRequest}
+          onDeclineRequest={handleDeclineRequest}
+          onRemoveFriend={handleRemoveFriend}
+          onSessionChange={onSessionChange}
+        />
+      )}
+
+      {/* CHATS */}
+      {hubTab === 'chats' && (
+        activeConversation ? (
+          <ChatWindow
+            session={session}
+            conversation={activeConversation}
+            onBack={() => setActiveConversation(null)}
+            onOpenProfile={handleOpenProfile}
+            onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
+            onConversationRead={(convId) => {
+              setConversations((prev) =>
+                prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c))
+              );
+            }}
+            onMessageSent={(convId, msg) => {
+              setConversations((prev) => {
+                const found = prev.find((c) => c.id === convId);
+                if (!found) return prev;
+                const updated = { ...found, lastMessage: msg, updatedAt: msg.createdAt };
+                return [updated, ...prev.filter((c) => c.id !== convId)];
+              });
+            }}
+            onSessionChange={onSessionChange}
+          />
+        ) : (
+          <ChatsPanel
+            serverUrl={session.serverUrl}
+            myUserId={session.user.id}
+            conversations={conversations}
+            loading={loading}
+            onOpenConversation={(conv) => setActiveConversation(conv)}
+          />
+        )
+      )}
+
+      {/* PROFILE (own or another user's) */}
+      {hubTab === 'profile' && isViewingOther && viewedProfile && (
+        <ProfileView
+          serverUrl={session.serverUrl}
+          profile={viewedProfile}
+          posts={viewedPosts}
+          isOwnProfile={false}
+          onBack={() => {
+            setViewingUserId(null);
+            setViewedProfile(null);
+            setViewedPosts([]);
+          }}
+          onUpdateProfile={async () => {}}
+          onUploadAvatar={async () => {}}
+          onCreatePost={async () => {}}
+          onEditPost={handleEditPost}
+          onDeletePost={handleDeletePost}
+          onToggleLike={handleToggleLike}
+          onAddComment={handleAddComment}
+          onDeleteComment={handleDeleteComment}
+          onSendFriendRequest={handleSendFriendRequest}
+          onAcceptFriendRequest={handleAcceptRequest}
+          onDeclineFriendRequest={handleDeclineRequest}
+          onRemoveFriend={handleRemoveFriend}
+          onOpenAuthor={handleOpenProfile}
+          onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
+          onStartChat={(userId) => void handleStartChat(userId)}
+          onOpenLiveOnMap={onOpenLiveOnMap}
+          onNotice={(text) => showNotice(text, 'ok')}
+        />
+      )}
+
+      {hubTab === 'profile' && !isViewingOther && myProfile && (
+        <ProfileView
+          serverUrl={session.serverUrl}
+          profile={myProfile}
+          posts={myPosts}
+          isOwnProfile
+          onOpenAccount={onOpenAccount}
+          onOpenQr={() => setQrOpen(true)}
+          onOpenScanner={() => setScannerOpen(true)}
+          onUpdateProfile={async (payload) => {
+            try {
+              const res = await updateMyProfile(session, payload);
+              onSessionChange(res.session);
+              setMyProfile(res.profile);
+              showNotice('Профиль обновлён!');
+            } catch (err) {
+              showNotice(err instanceof Error ? err.message : 'Ошибка сохранения.', 'err');
+              throw err;
+            }
+          }}
+          onUploadAvatar={async (dataUrl) => {
+            try {
+              const res = await uploadAvatar(session, dataUrl);
+              onSessionChange(res.session);
+              setMyProfile(res.profile);
+              showNotice('Аватар обновлён!');
+            } catch (err) {
+              showNotice(err instanceof Error ? err.message : 'Ошибка загрузки аватара.', 'err');
+              throw err;
+            }
+          }}
+          onCreatePost={handleCreatePost}
+          onEditPost={handleEditPost}
+          onDeletePost={handleDeletePost}
+          onToggleLike={handleToggleLike}
+          onAddComment={handleAddComment}
+          onDeleteComment={handleDeleteComment}
+          onSendFriendRequest={handleSendFriendRequest}
+          onAcceptFriendRequest={handleAcceptRequest}
+          onDeclineFriendRequest={handleDeclineRequest}
+          onRemoveFriend={handleRemoveFriend}
+          onOpenAuthor={handleOpenProfile}
+          onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
+          onNotice={(text) => showNotice(text, 'ok')}
+        />
+      )}
+
+      {hubTab === 'profile' && !isViewingOther && !myProfile && (
+        <div className="vh-card p-6 text-center text-xs" style={{ color: 'var(--vh-text-muted)' }}>
+          {loading ? 'Загрузка профиля...' : 'Не удалось загрузить профиль. Попробуй обновить.'}
+        </div>
+      )}
+
+      <QrCodeModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        inviteCode={myProfile?.inviteCode || session.user.inviteCode || null}
+        displayName={myProfile?.displayName || session.user.displayName}
+        onRegenerate={async () => {
+          const res = await regenerateInviteCode(session);
+          onSessionChange(res.session);
+          setMyProfile((prev) => (prev ? { ...prev, inviteCode: res.inviteCode } : prev));
+          showNotice('Новая ссылка-приглашение создана.');
+        }}
+      />
+
+      <QrScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onScanCode={handleScanInviteCode}
+      />
+
+      <PhotoLightbox
+        photos={lightbox?.photos ?? []}
+        index={lightbox?.index ?? null}
+        onIndexChange={(idx) => setLightbox((prev) => (prev ? { ...prev, index: idx } : null))}
+        onClose={() => setLightbox(null)}
+      />
+    </div>
+  );
+}

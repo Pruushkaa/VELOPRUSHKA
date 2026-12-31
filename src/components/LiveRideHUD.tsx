@@ -7,6 +7,7 @@ import {
   Mountain,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Square,
   Timer,
@@ -25,9 +26,24 @@ interface LiveRideHUDProps {
   onClose: () => void;
   bike?: Bike;
   theme: DesignTheme;
+  isSignedIn?: boolean;
+  isSharingLocation?: boolean;
+  onToggleShareLocation?: () => void;
+  onLivePosition?: (pos: { lat: number; lon: number; speedKmh: number }) => void;
+  onStopShareLocation?: () => void;
 }
 
-export function LiveRideHUD({ open, onClose, bike, theme }: LiveRideHUDProps) {
+export function LiveRideHUD({
+  open,
+  onClose,
+  bike,
+  theme,
+  isSignedIn = false,
+  isSharingLocation = false,
+  onToggleShareLocation,
+  onLivePosition,
+  onStopShareLocation,
+}: LiveRideHUDProps) {
   const cfg = THEMES[theme];
   const [running, setRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -362,7 +378,18 @@ export function LiveRideHUD({ open, onClose, bike, theme }: LiveRideHUDProps) {
       condition,
     });
     setSavedMsg(`Сохранено в Гараж: +${distanceKm.toFixed(2)} км`);
+    onStopShareLocation?.();
   };
+
+  // Periodically send live GPS position to server every 6 seconds while sharing during a ride
+  useEffect(() => {
+    if (!open || !running || !isSharingLocation || !currentPos || !onLivePosition) return;
+    onLivePosition({ lat: currentPos.lat, lon: currentPos.lon, speedKmh });
+    const interval = window.setInterval(() => {
+      onLivePosition({ lat: currentPos.lat, lon: currentPos.lon, speedKmh });
+    }, 6000);
+    return () => clearInterval(interval);
+  }, [open, running, isSharingLocation, currentPos, speedKmh, onLivePosition]);
 
   const avgSpeedKmh = elapsedSec > 0 ? distanceKm / (elapsedSec / 3600) : 0;
   const paceStr = formatPace(speedKmh > 0.8 ? speedKmh : avgSpeedKmh);
@@ -410,6 +437,21 @@ export function LiveRideHUD({ open, onClose, bike, theme }: LiveRideHUDProps) {
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {isSignedIn && onToggleShareLocation && (
+                  <button
+                    type="button"
+                    onClick={onToggleShareLocation}
+                    className="px-2.5 h-8 rounded-full text-[11px] font-bold border whitespace-nowrap transition flex items-center gap-1"
+                    style={{
+                      backgroundColor: isSharingLocation ? 'rgba(16,185,129,0.16)' : 'var(--vh-surface)',
+                      borderColor: isSharingLocation ? '#10B981' : 'var(--vh-border)',
+                      color: isSharingLocation ? '#059669' : 'var(--vh-text-muted)',
+                    }}
+                  >
+                    <Radio className={`w-3 h-3 ${isSharingLocation ? 'animate-pulse' : ''}`} />
+                    {isSharingLocation ? 'Live' : 'GPS'}
+                  </button>
+                )}
                 <button
                   onClick={() => setAudioCues((a) => !a)}
                   className="px-2.5 h-8 rounded-full text-[11px] font-bold border whitespace-nowrap transition"

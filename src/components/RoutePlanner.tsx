@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Download, Navigation, RotateCcw, Trash2 } from 'lucide-react';
+import { Download, MessageSquare, Navigation, Radio, RotateCcw, Trash2, X } from 'lucide-react';
 import { exportCleanedGpx } from '../services/gpx';
+import { formatSecondsAgo, resolveMediaUrl } from '../services/social';
 import { THEMES } from '../themes';
-import type { CityLocation, DesignTheme } from '../types';
+import type { CityLocation, DesignTheme, LiveFriend } from '../types';
 
 interface RoutePlannerProps {
   theme: DesignTheme;
   location?: CityLocation | null;
+  serverUrl?: string;
+  liveFriends?: LiveFriend[];
+  showLiveFriends?: boolean;
+  focusFriendId?: string | null;
+  onFocusHandled?: () => void;
+  onMessageFriend?: (userId: string) => void;
 }
 
 interface Waypoint {
@@ -18,11 +25,21 @@ interface Waypoint {
 
 const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-export function RoutePlanner({ theme, location }: RoutePlannerProps) {
+export function RoutePlanner({
+  theme,
+  location,
+  serverUrl = '',
+  liveFriends = [],
+  showLiveFriends = true,
+  focusFriendId = null,
+  onFocusHandled,
+  onMessageFriend,
+}: RoutePlannerProps) {
   const cfg = THEMES[theme];
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<L.LayerGroup | null>(null);
+  const liveLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.Polyline | null>(null);
 
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
@@ -30,6 +47,10 @@ export function RoutePlanner({ theme, location }: RoutePlannerProps) {
   const [distanceKm, setDistanceKm] = useState(0);
   const [durationMin, setDurationMin] = useState(0);
   const [routing, setRouting] = useState(false);
+  const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
+
+  const selectedFriend =
+    selectedFriendId ? liveFriends.find((f) => f.userId === selectedFriendId) || null : null;
 
   const centerLat = location?.latitude ?? 55.7558;
   const centerLon = location?.longitude ?? 37.6173;
@@ -53,6 +74,7 @@ export function RoutePlanner({ theme, location }: RoutePlannerProps) {
 
     L.tileLayer(OSM_TILE_URL, { maxZoom: 19, className: tileClass }).addTo(map);
     markersRef.current = L.layerGroup().addTo(map);
+    liveLayerRef.current = L.layerGroup().addTo(map);
     routeLayerRef.current = L.polyline([], {
       color: cfg.accentHex,
       weight: 4.5,
@@ -75,9 +97,65 @@ export function RoutePlanner({ theme, location }: RoutePlannerProps) {
       map.remove();
       mapRef.current = null;
       markersRef.current = null;
+      liveLayerRef.current = null;
       routeLayerRef.current = null;
     };
   }, [theme, centerLat, centerLon, cfg.accentHex]);
+
+  // Render Live Friends markers (with avatars) and breadcrumb tails
+  useEffect(() => {
+    const group = liveLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!showLiveFriends || liveFriends.length === 0) return;
+
+    liveFriends.forEach((friend) => {
+      if (Array.isArray(friend.trail) && friend.trail.length > 1) {
+        const coords: [number, number][] = friend.trail.map((pt) => [pt.lat, pt.lon]);
+        L.polyline(coords, {
+          color: '#10B981',
+          weight: 3.5,
+          opacity: 0.65,
+          dashArray: '6, 6',
+          lineCap: 'round',
+        }).addTo(group);
+      }
+
+      const avatarUrl = serverUrl ? resolveMediaUrl(serverUrl, friend.avatarUrl) : null;
+      const initial = (friend.displayName || '?').slice(0, 1).toUpperCase();
+      const inner = avatarUrl
+        ? `<img src="${avatarUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:999px;" />`
+        : `<span style="font-size:13px;font-weight:800;color:#fff;">${initial}</span>`;
+
+      const icon = L.divIcon({
+        className: 'vh-live-friend-pin',
+        html: `<div style="position:relative;width:36px;height:36px;border-radius:999px;border:2.5px solid #10B981;background:${cfg.accentHex};display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(16,185,129,0.45);overflow:visible;">
+          <div style="width:100%;height:100%;border-radius:999px;overflow:hidden;display:flex;align-items:center;justify-content:center;">${inner}</div>
+          <span style="position:absolute;bottom:-2px;right:-2px;width:11px;height:11px;border-radius:999px;background:#10B981;border:2px solid #fff;"></span>
+        </div>`,
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
+      });
+
+      L.marker([friend.lat, friend.lon], { icon })
+        .on('click', (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          setSelectedFriendId(friend.userId);
+        })
+        .addTo(group);
+    });
+  }, [liveFriends, showLiveFriends, serverUrl, cfg.accentHex]);
+
+  // Center map on a specific friend when requested from Profile / Friends list
+  useEffect(() => {
+    if (!focusFriendId || !mapRef.current) return;
+    const friend = liveFriends.find((f) => f.userId === focusFriendId);
+    if (friend) {
+      mapRef.current.setView([friend.lat, friend.lon], 15, { animate: true });
+      setSelectedFriendId(friend.userId);
+      onFocusHandled?.();
+    }
+  }, [focusFriendId, liveFriends, onFocusHandled]);
 
   // Render draggable A / Via / B markers
   useEffect(() => {
@@ -212,6 +290,55 @@ export function RoutePlanner({ theme, location }: RoutePlannerProps) {
             ? 'Расчёт по дорогам...'
             : `${distanceKm.toFixed(1)} км · ~${durationMin} мин`}
         </div>
+
+        {/* Selected Live Friend Popup Card */}
+        {selectedFriend && (
+          <div
+            className="absolute bottom-2.5 inset-x-2.5 z-[450] rounded-2xl p-2.5 backdrop-blur-xl border shadow-lg flex items-center justify-between gap-2.5"
+            style={{
+              backgroundColor: 'var(--vh-surface)',
+              borderColor: '#10B981',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+                style={{ backgroundColor: 'rgba(16,185,129,0.14)', color: '#10B981' }}
+              >
+                <Radio className="w-4 h-4 animate-pulse" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold truncate" style={{ color: 'var(--vh-text)' }}>
+                  {selectedFriend.displayName}
+                </p>
+                <p className="text-[10px] tabular-nums truncate" style={{ color: 'var(--vh-text-muted)' }}>
+                  {selectedFriend.speedKmh.toFixed(1)} км/ч · обновлено {formatSecondsAgo(selectedFriend.updatedAt)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {onMessageFriend && (
+                <button
+                  type="button"
+                  onClick={() => onMessageFriend(selectedFriend.userId)}
+                  className="h-8 px-2.5 rounded-xl text-[11px] font-bold flex items-center gap-1"
+                  style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Написать
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedFriendId(null)}
+                aria-label="Закрыть"
+                className="w-7 h-7 rounded-xl vh-surface-alt flex items-center justify-center"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-2">

@@ -6,8 +6,10 @@ import {
   Info,
   Mountain,
   Play,
+  Radio,
   ShieldCheck,
   Upload,
+  Users,
 } from 'lucide-react';
 import { addRideTransaction } from '../db';
 import {
@@ -23,7 +25,7 @@ import {
   type CleanSensitivity,
 } from '../services/gpx';
 import { THEMES } from '../themes';
-import type { Bike, CityLocation, DesignTheme, WeatherCondition } from '../types';
+import type { Bike, CityLocation, DesignTheme, LiveFriend, WeatherCondition } from '../types';
 import { RainRadarMap } from './RainRadarMap';
 import { RoutePlanner } from './RoutePlanner';
 import { WorkoutCleanMap } from './WorkoutCleanMap';
@@ -33,6 +35,14 @@ interface MapTabProps {
   bike?: Bike;
   location?: CityLocation | null;
   onOpenLiveHUD: () => void;
+  isSignedIn?: boolean;
+  serverUrl?: string;
+  liveFriends?: LiveFriend[];
+  isSharingLocation?: boolean;
+  onToggleShareLocation?: () => void;
+  focusFriendId?: string | null;
+  onFocusHandled?: () => void;
+  onMessageFriend?: (userId: string) => void;
 }
 
 interface SavedTrackSummary {
@@ -56,10 +66,24 @@ function loadTrackLibrary(): SavedTrackSummary[] {
   }
 }
 
-export function MapTab({ theme, bike, location, onOpenLiveHUD }: MapTabProps) {
+export function MapTab({
+  theme,
+  bike,
+  location,
+  onOpenLiveHUD,
+  isSignedIn = false,
+  serverUrl = '',
+  liveFriends = [],
+  isSharingLocation = false,
+  onToggleShareLocation,
+  focusFriendId = null,
+  onFocusHandled,
+  onMessageFriend,
+}: MapTabProps) {
   const cfg = THEMES[theme];
   const fileRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<'route' | 'radar' | 'gpx'>('route');
+  const [showLiveFriends, setShowLiveFriends] = useState(true);
   const [result, setResult] = useState<CleanedWorkoutResult | null>(null);
   const [sensitivity, setSensitivity] = useState<CleanSensitivity>('balanced');
   const [snapping, setSnapping] = useState(false);
@@ -211,8 +235,51 @@ export function MapTab({ theme, bike, location, onOpenLiveHUD }: MapTabProps) {
         })}
       </div>
 
-      {/* Mode 1: Interactive A -> B Route Planner */}
-      {mode === 'route' && <RoutePlanner theme={theme} location={location} />}
+      {/* Live GPS Controls (on shared Map tab, only when signed in) */}
+      {isSignedIn && (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setShowLiveFriends((v) => !v)}
+            className="h-10 px-3 rounded-2xl text-[11px] font-bold flex items-center justify-center gap-1.5 border transition"
+            style={{
+              backgroundColor: showLiveFriends ? 'rgba(16,185,129,0.12)' : 'var(--vh-surface)',
+              borderColor: showLiveFriends ? '#10B981' : 'var(--vh-border)',
+              color: showLiveFriends ? '#059669' : 'var(--vh-text-muted)',
+            }}
+          >
+            <Users className="w-3.5 h-3.5" />
+            Друзья Live ({liveFriends.length})
+          </button>
+          <button
+            type="button"
+            onClick={onToggleShareLocation}
+            className="h-10 px-3 rounded-2xl text-[11px] font-bold flex items-center justify-center gap-1.5 border transition"
+            style={{
+              backgroundColor: isSharingLocation ? 'var(--vh-accent-soft)' : 'var(--vh-surface)',
+              borderColor: isSharingLocation ? 'var(--vh-accent)' : 'var(--vh-border)',
+              color: isSharingLocation ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
+            }}
+          >
+            <Radio className={`w-3.5 h-3.5 ${isSharingLocation ? 'animate-pulse' : ''}`} />
+            {isSharingLocation ? 'Трансляция вкл' : 'Делиться GPS'}
+          </button>
+        </div>
+      )}
+
+      {/* Mode 1: Interactive A -> B Route Planner (+ Live Friends Layer) */}
+      {mode === 'route' && (
+        <RoutePlanner
+          theme={theme}
+          location={location}
+          serverUrl={serverUrl}
+          liveFriends={liveFriends}
+          showLiveFriends={showLiveFriends}
+          focusFriendId={focusFriendId}
+          onFocusHandled={onFocusHandled}
+          onMessageFriend={onMessageFriend}
+        />
+      )}
 
       {/* Mode 2: Live RainViewer Precipitation Radar */}
       {mode === 'radar' && <RainRadarMap theme={theme} location={location} />}

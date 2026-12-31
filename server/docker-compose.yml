@@ -1,0 +1,17 @@
+services:
+  veloprushka-api:
+    build: .
+    container_name: veloprushka-api
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - HOST=127.0.0.1
+      - PORT=3000
+      - DATA_DIR=/data
+      - INVITE_CODE=${INVITE_CODE:-}
+      - TOKEN_SECRET=${TOKEN_SECRET:-}
+      - CORS_ORIGIN=${CORS_ORIGIN:-*}
+    volumes:
+      - ./data:/data
+    mem_limit: 256m
+    cpus: 0.5

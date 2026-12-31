@@ -1,4 +1,4 @@
-export type TabId = 'ride' | 'garage' | 'map' | 'tools';
+export type TabId = 'ride' | 'garage' | 'map' | 'tools' | 'social';
 
 export type WeatherCondition = 'dry' | 'wet' | 'mud';
 
@@ -156,4 +156,140 @@ export interface BackupData {
   checklist: ChecklistItem[];
   settings: AppSettings[];
   diagnostics?: DiagnosticRecord[];
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  nickname?: string | null;
+  bio?: string;
+  bikeModel?: string | null;
+  avatarUrl?: string | null;
+  inviteCode?: string | null;
+  createdAt: string;
+  lastSyncedAt: string | null;
+  dataSizeBytes: number;
+  hasCloudData?: boolean;
+}
+
+export type FriendRelationship = 'self' | 'none' | 'friends' | 'outgoing' | 'incoming';
+
+export interface SocialAuthor {
+  id: string;
+  displayName: string;
+  nickname?: string | null;
+  avatarUrl?: string | null;
+  bikeModel?: string | null;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+}
+
+export interface SocialProfile {
+  id: string;
+  displayName: string;
+  nickname?: string | null;
+  bio: string;
+  bikeModel?: string | null;
+  avatarUrl?: string | null;
+  inviteCode?: string | null;
+  totalKm: number;
+  ridesCount: number;
+  friendsCount: number;
+  postsCount: number;
+  lastSyncedAt: string | null;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+  isLive?: boolean;
+  relationship: FriendRelationship;
+  requestId: string | null;
+  requestedAt?: string;
+}
+
+export interface LiveTrailPoint {
+  lat: number;
+  lon: number;
+  t: string;
+}
+
+export interface LiveFriend {
+  userId: string;
+  displayName: string;
+  nickname?: string | null;
+  avatarUrl?: string | null;
+  bikeModel?: string | null;
+  lat: number;
+  lon: number;
+  speedKmh: number;
+  updatedAt: string;
+  trail: LiveTrailPoint[];
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  text: string;
+  photoUrl: string | null;
+  createdAt: string;
+  readBy: string[];
+}
+
+export interface ChatConversation {
+  id: string;
+  partner: SocialAuthor;
+  lastMessage: ChatMessage | null;
+  unreadCount: number;
+  updatedAt: string;
+}
+
+export interface PostRideCard {
+  distanceKm: number;
+  avgSpeedKmh?: number;
+  date?: string;
+  bikeName?: string;
+  condition?: WeatherCondition;
+}
+
+export interface PostComment {
+  id: string;
+  authorId: string;
+  author: SocialAuthor;
+  text: string;
+  createdAt: string;
+  canDelete: boolean;
+}
+
+export interface SocialPost {
+  id: string;
+  authorId: string;
+  author: SocialAuthor;
+  text: string;
+  photos: string[];
+  rideCard: PostRideCard | null;
+  likesCount: number;
+  likedByMe: boolean;
+  commentsCount: number;
+  comments: PostComment[];
+  canEdit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FriendSummary {
+  id: string;
+  displayName: string;
+  totalKm: number;
+  ridesCount: number;
+  bikeName: string | null;
+  lastSyncedAt: string | null;
+  isMe: boolean;
+}
+
+export interface AuthSession {
+  serverUrl: string;
+  accessToken: string;
+  refreshToken: string;
+  remember: boolean;
+  user: AuthUser;
 }

@@ -1,15 +1,27 @@
-import { Settings } from 'lucide-react';
+import { Settings, User } from 'lucide-react';
+import { resolveMediaUrl } from '../services/social';
 import { THEMES } from '../themes';
-import type { Bike, DesignTheme } from '../types';
+import type { AuthSession, Bike, DesignTheme } from '../types';
 
 interface HeaderProps {
   activeBike?: Bike;
   theme: DesignTheme;
+  session: AuthSession | null;
+  socialActive?: boolean;
+  onOpenAccount: () => void;
   onOpenSettings: () => void;
 }
 
-export function Header({ activeBike, theme, onOpenSettings }: HeaderProps) {
+export function Header({
+  activeBike,
+  theme,
+  session,
+  socialActive,
+  onOpenAccount,
+  onOpenSettings,
+}: HeaderProps) {
   const cfg = THEMES[theme];
+  const avatarUrl = session ? resolveMediaUrl(session.serverUrl, session.user.avatarUrl) : null;
   return (
     <header
       className="sticky top-0 z-30 safe-pt backdrop-blur-xl border-b transition-colors duration-300"
@@ -61,18 +73,42 @@ export function Header({ activeBike, theme, onOpenSettings }: HeaderProps) {
           </div>
         </div>
 
-        <button
-          onClick={onOpenSettings}
-          aria-label="Настройки"
-          className="w-9 h-9 rounded-full flex items-center justify-center active:scale-95 transition"
-          style={{
-            backgroundColor: 'var(--vh-surface)',
-            border: '1px solid var(--vh-border)',
-            color: 'var(--vh-text-muted)',
-          }}
-        >
-          <Settings className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onOpenAccount}
+            aria-label={session ? `Профиль ${session.user.displayName}` : 'Профиль и сообщество'}
+            className={`w-9 h-9 rounded-full overflow-hidden flex items-center justify-center active:scale-95 transition text-xs font-bold ${
+              socialActive ? 'ring-2 ring-offset-1' : ''
+            }`}
+            style={{
+              backgroundColor: session ? 'var(--vh-accent-soft)' : 'var(--vh-surface)',
+              border: `1px solid ${session || socialActive ? 'var(--vh-accent)' : 'var(--vh-border)'}`,
+              color: session ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
+              // ring color via CSS var
+              ['--tw-ring-color' as string]: 'var(--vh-accent)',
+            }}
+          >
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={session?.user.displayName || 'Аватар'} className="w-full h-full object-cover" />
+            ) : session ? (
+              session.user.displayName.slice(0, 1).toUpperCase()
+            ) : (
+              <User className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            onClick={onOpenSettings}
+            aria-label="Настройки"
+            className="w-9 h-9 rounded-full flex items-center justify-center active:scale-95 transition"
+            style={{
+              backgroundColor: 'var(--vh-surface)',
+              border: '1px solid var(--vh-border)',
+              color: 'var(--vh-text-muted)',
+            }}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </header>
   );

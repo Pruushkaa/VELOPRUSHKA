@@ -9,12 +9,13 @@ import {
   Palette,
   Smartphone,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { IS_PUBLIC_EDITION } from '../config/edition';
 import { db, exportBackup, importBackup } from '../db';
 import { THEME_LIST } from '../themes';
-import type { AppSettings, BackupData, DesignTheme, ThermalPreference } from '../types';
+import type { AppSettings, AuthSession, BackupData, DesignTheme, ThermalPreference } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
@@ -23,6 +24,8 @@ interface SettingsModalProps {
   theme: DesignTheme;
   onChangeTheme: (theme: DesignTheme) => void;
   onOpenGuide: () => void;
+  session: AuthSession | null;
+  onOpenAccount: () => void;
 }
 
 export function SettingsModal({
@@ -32,6 +35,8 @@ export function SettingsModal({
   theme,
   onChangeTheme,
   onOpenGuide,
+  session,
+  onOpenAccount,
 }: SettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -127,6 +132,39 @@ export function SettingsModal({
             </div>
 
             <div className="space-y-4">
+              {/* Friends Account card */}
+              <button
+                onClick={onOpenAccount}
+                className="w-full vh-surface-alt rounded-2xl p-4 flex items-center gap-3 text-left transition active:scale-[0.99] border"
+                style={{
+                  borderColor: session ? 'var(--vh-accent)' : 'var(--vh-border)',
+                }}
+              >
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 font-display font-bold"
+                  style={{
+                    backgroundColor: session ? 'var(--vh-accent-soft)' : 'var(--vh-surface)',
+                    color: 'var(--vh-accent)',
+                  }}
+                >
+                  {session ? (
+                    session.user.displayName.slice(0, 1).toUpperCase()
+                  ) : (
+                    <Users className="w-4.5 h-4.5" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold truncate" style={{ color: 'var(--vh-text)' }}>
+                    {session ? session.user.email : 'Аккаунт для друзей'}
+                  </p>
+                  <p className="text-[11px] truncate" style={{ color: 'var(--vh-text-muted)' }}>
+                    {session
+                      ? 'Облачная синхронизация с NAS и список друзей'
+                      : 'Войти или зарегистрироваться для синхронизации'}
+                  </p>
+                </div>
+              </button>
+
               {/* Theme Picker */}
               <div className="vh-surface-alt rounded-2xl p-4 space-y-2.5">
                 <div
