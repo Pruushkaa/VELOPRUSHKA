@@ -1,0 +1,263 @@
+import { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { Download, Navigation, RotateCcw, Trash2 } from 'lucide-react';
+import { exportCleanedGpx } from '../services/gpx';
+import { THEMES } from '../themes';
+import type { CityLocation, DesignTheme } from '../types';
+
+interface RoutePlannerProps {
+  theme: DesignTheme;
+  location?: CityLocation | null;
+}
+
+interface Waypoint {
+  id: number;
+  lat: number;
+  lon: number;
+}
+
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+export function RoutePlanner({ theme, location }: RoutePlannerProps) {
+  const cfg = THEMES[theme];
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const markersRef = useRef<L.LayerGroup | null>(null);
+  const routeLayerRef = useRef<L.Polyline | null>(null);
+
+  const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
+  const [routeCoords, setRouteCoords] = useState<{ lat: number; lon: number }[]>([]);
+  const [distanceKm, setDistanceKm] = useState(0);
+  const [durationMin, setDurationMin] = useState(0);
+  const [routing, setRouting] = useState(false);
+
+  const centerLat = location?.latitude ?? 55.7558;
+  const centerLon = location?.longitude ?? 37.6173;
+
+  // Init Leaflet map with click-to-add-waypoint
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+    const map = L.map(containerRef.current, {
+      center: [centerLat, centerLon],
+      zoom: 12,
+      zoomControl: false,
+      attributionControl: false,
+    });
+
+    const tileClass =
+      theme === 'heritage'
+        ? 'vh-map-tiles-dark'
+        : theme === 'nordic'
+        ? 'vh-map-tiles-nordic'
+        : 'vh-map-tiles-poster';
+
+    L.tileLayer(OSM_TILE_URL, { maxZoom: 19, className: tileClass }).addTo(map);
+    markersRef.current = L.layerGroup().addTo(map);
+    routeLayerRef.current = L.polyline([], {
+      color: cfg.accentHex,
+      weight: 4.5,
+      opacity: 0.94,
+      lineCap: 'round',
+      lineJoin: 'round',
+    }).addTo(map);
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      setWaypoints((prev) => [
+        ...prev,
+        { id: Date.now() + Math.random(), lat: e.latlng.lat, lon: e.latlng.lng },
+      ]);
+    });
+
+    mapRef.current = map;
+    setTimeout(() => map.invalidateSize(), 150);
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      markersRef.current = null;
+      routeLayerRef.current = null;
+    };
+  }, [theme, centerLat, centerLon, cfg.accentHex]);
+
+  // Render draggable A / Via / B markers
+  useEffect(() => {
+    const group = markersRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    waypoints.forEach((wp, idx) => {
+      const label =
+        idx === 0 ? 'A' : idx === waypoints.length - 1 ? 'B' : String(idx);
+      const bg =
+        idx === 0 ? '#4E9A6F' : idx === waypoints.length - 1 ? cfg.accentHex : '#38BDF8';
+
+      const icon = L.divIcon({
+        className: 'vh-wp-icon',
+        html: `<div style="width:24px;height:24px;border-radius:999px;background:${bg};color:#fff;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45);cursor:grab;">${label}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+
+      const marker = L.marker([wp.lat, wp.lon], { icon, draggable: true }).addTo(group);
+      marker.on('dragend', () => {
+        const pos = marker.getLatLng();
+        setWaypoints((prev) =>
+          prev.map((item) =>
+            item.id === wp.id ? { ...item, lat: pos.lat, lon: pos.lng } : item
+          )
+        );
+      });
+    });
+  }, [waypoints, cfg.accentHex]);
+
+  // Compute OSRM bicycle route whenever waypoints change
+  useEffect(() => {
+    if (waypoints.length < 2) {
+      routeLayerRef.current?.setLatLngs([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const run = async () => {
+      setRouting(true);
+      try {
+        const coordStr = waypoints.map((w) => `${w.lon},${w.lat}`).join(';');
+        const url = `https://router.project-osrm.org/route/v1/bicycle/${coordStr}?overview=full&geometries=geojson`;
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error('OSRM error');
+        const json = await res.json();
+        const route = json.routes?.[0];
+        if (route?.geometry?.coordinates) {
+          const pts = route.geometry.coordinates.map(([lon, lat]: [number, number]) => ({
+            lat,
+            lon,
+          }));
+          setRouteCoords(pts);
+          routeLayerRef.current?.setLatLngs(pts.map((p: { lat: number; lon: number }) => [p.lat, p.lon]));
+          const km = (route.distance ?? 0) / 1000;
+          setDistanceKm(km);
+          setDurationMin(Math.round((km / 18) * 60)); // ~18 km/h realistic city/gravel cycling pace
+        }
+      } catch {
+        // Fallback if aborted or offline
+      } finally {
+        setRouting(false);
+      }
+    };
+    run();
+    return () => controller.abort();
+  }, [waypoints]);
+
+  const handleExportGpx = () => {
+    if (routeCoords.length < 2) return;
+    const xml = exportCleanedGpx({
+      name: `Маршрут A→B (${distanceKm.toFixed(1)} км)`,
+      source: 'gpx',
+      date: new Date().toISOString(),
+      distanceKm,
+      durationSec: durationMin * 60,
+      avgSpeedKmh: 18,
+      maxSpeedKmh: 0,
+      paceMinPerKm: 60 / 18,
+      elevationGainM: 0,
+      elevationLossM: 0,
+      minEleM: null,
+      maxEleM: null,
+      maxGradePct: 0,
+      points: routeCoords.map((c) => ({ lat: c.lat, lon: c.lon, distKm: 0 })),
+    });
+    const blob = new Blob([xml], { type: 'application/gpx+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `veloprushka-route-${distanceKm.toFixed(1)}km.gpx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="vh-card p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-extrabold flex items-center gap-1.5" style={{ color: 'var(--vh-text)' }}>
+            <Navigation className="w-4 h-4" style={{ color: 'var(--vh-accent)' }} />
+            Прокладчик маршрута A → B
+          </h3>
+          <p className="text-[11px] mt-0.5" style={{ color: 'var(--vh-text-muted)' }}>
+            Нажмите на карту для точек A, B и объезда. Любую точку можно перетаскивать!
+          </p>
+        </div>
+      </div>
+
+      <div
+        className="h-64 w-full rounded-2xl overflow-hidden border relative isolate"
+        style={{ borderColor: 'var(--vh-border)' }}
+      >
+        <div ref={containerRef} className="w-full h-full z-0" />
+        <div
+          className="absolute top-2.5 left-2.5 z-[400] px-2.5 py-1 rounded-full text-[10px] font-bold backdrop-blur-md border pointer-events-none"
+          style={{
+            backgroundColor: 'var(--vh-nav-bg)',
+            borderColor: 'var(--vh-border)',
+            color: 'var(--vh-text)',
+          }}
+        >
+          {waypoints.length === 0
+            ? 'Тапните, чтобы поставить A'
+            : waypoints.length === 1
+            ? 'Тапните, чтобы поставить B'
+            : routing
+            ? 'Расчёт по дорогам...'
+            : `${distanceKm.toFixed(1)} км · ~${durationMin} мин`}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() =>
+            setWaypoints((prev) => {
+              const next = prev.slice(0, -1);
+              if (next.length < 2) {
+                setRouteCoords([]);
+                setDistanceKm(0);
+                setDurationMin(0);
+              }
+              return next;
+            })
+          }
+          disabled={waypoints.length === 0}
+          className="h-10 px-3 rounded-xl vh-surface-alt text-xs font-bold flex items-center gap-1 disabled:opacity-35"
+          style={{ color: 'var(--vh-text-muted)' }}
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          Назад
+        </button>
+        <button
+          onClick={() => {
+            setWaypoints([]);
+            setRouteCoords([]);
+            setDistanceKm(0);
+            setDurationMin(0);
+          }}
+          disabled={waypoints.length === 0}
+          className="h-10 px-3 rounded-xl vh-surface-alt text-xs font-bold flex items-center gap-1 disabled:opacity-35"
+          style={{ color: 'var(--vh-danger)' }}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          Сброс
+        </button>
+        <button
+          onClick={handleExportGpx}
+          disabled={routeCoords.length < 2}
+          className="flex-1 h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-35 transition"
+          style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
+        >
+          <Download className="w-3.5 h-3.5" />
+          Скачать GPX
+        </button>
+      </div>
+    </div>
+  );
+}

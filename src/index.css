@@ -1,0 +1,200 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="alpine"] {
+  --vh-bg: #F6F5F1;
+  --vh-surface: #FFFFFF;
+  --vh-surface-alt: #EFECE6;
+  --vh-border: #E5E1D8;
+  --vh-text: #1B1917;
+  --vh-text-muted: #6C675E;
+  --vh-text-soft: #979084;
+  --vh-accent: #B85432;
+  --vh-accent-hover: #9E4527;
+  --vh-accent-fg: #FFFFFF;
+  --vh-accent-soft: rgba(184, 84, 50, 0.11);
+  --vh-accent-border: rgba(184, 84, 50, 0.28);
+  --vh-ok: #2C5A4C;
+  --vh-ok-soft: rgba(44, 90, 76, 0.11);
+  --vh-warn: #B87624;
+  --vh-warn-soft: rgba(184, 118, 36, 0.12);
+  --vh-danger: #A63A3A;
+  --vh-danger-soft: rgba(166, 58, 58, 0.11);
+  --vh-nav-bg: rgba(246, 245, 241, 0.88);
+  --vh-shadow: 0 8px 28px -12px rgba(27, 25, 23, 0.10);
+  --vh-shadow-fab: 0 12px 28px -6px rgba(184, 84, 50, 0.42);
+  --vh-font-display: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --vh-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --vh-radius-card: 24px;
+  --vh-radius-pill: 16px;
+}
+
+[data-theme="heritage"] {
+  --vh-bg: #0B0B0D;
+  --vh-surface: #141418;
+  --vh-surface-alt: #1C1C22;
+  --vh-border: #2C2C34;
+  --vh-text: #F4F4F5;
+  --vh-text-muted: #A1A1AA;
+  --vh-text-soft: #71717A;
+  --vh-accent: #E63946;
+  --vh-accent-hover: #F24C58;
+  --vh-accent-fg: #FFFFFF;
+  --vh-accent-soft: rgba(230, 57, 70, 0.14);
+  --vh-accent-border: rgba(230, 57, 70, 0.38);
+  --vh-ok: #4E9A6F;
+  --vh-ok-soft: rgba(78, 154, 111, 0.16);
+  --vh-warn: #D98A36;
+  --vh-warn-soft: rgba(217, 138, 54, 0.16);
+  --vh-danger: #E63946;
+  --vh-danger-soft: rgba(230, 57, 70, 0.16);
+  --vh-nav-bg: rgba(11, 11, 13, 0.92);
+  --vh-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.65);
+  --vh-shadow-fab: 0 12px 30px -6px rgba(230, 57, 70, 0.42);
+  --vh-font-display: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --vh-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --vh-radius-card: 12px;
+  --vh-radius-pill: 8px;
+}
+
+[data-theme="nordic"] {
+  --vh-bg: #ECEFF1;
+  --vh-surface: #FFFFFF;
+  --vh-surface-alt: #E2E7EB;
+  --vh-border: #D5DCE2;
+  --vh-text: #1E2730;
+  --vh-text-muted: #5F6D7A;
+  --vh-text-soft: #8896A3;
+  --vh-accent: #3B627A;
+  --vh-accent-hover: #2E4F63;
+  --vh-accent-fg: #FFFFFF;
+  --vh-accent-soft: rgba(59, 98, 122, 0.10);
+  --vh-accent-border: rgba(59, 98, 122, 0.28);
+  --vh-ok: #467465;
+  --vh-ok-soft: rgba(70, 116, 101, 0.12);
+  --vh-warn: #B97A3E;
+  --vh-warn-soft: rgba(185, 122, 62, 0.12);
+  --vh-danger: #A84848;
+  --vh-danger-soft: rgba(168, 72, 72, 0.12);
+  --vh-nav-bg: rgba(236, 239, 241, 0.88);
+  --vh-shadow: 0 10px 30px -14px rgba(30, 39, 48, 0.12);
+  --vh-shadow-fab: 0 12px 26px -6px rgba(59, 98, 122, 0.38);
+  --vh-font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --vh-font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
+  --vh-radius-card: 22px;
+  --vh-radius-pill: 14px;
+}
+
+@layer base {
+  html, body {
+    background-color: var(--vh-bg);
+    color: var(--vh-text);
+    font-family: var(--vh-font-sans);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+    transition: background-color 0.35s ease, color 0.35s ease;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+.font-display {
+  font-family: var(--vh-font-display);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.vh-card {
+  background-color: var(--vh-surface);
+  border: 1px solid var(--vh-border);
+  border-radius: var(--vh-radius-card);
+  box-shadow: var(--vh-shadow);
+  transition: background-color 0.35s ease, border-color 0.35s ease;
+}
+
+.vh-surface-alt {
+  background-color: var(--vh-surface-alt);
+  border: 1px solid var(--vh-border);
+  transition: background-color 0.35s ease, border-color 0.35s ease;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* OpenStreetMap tile styling per design theme (100% free, zero API key) */
+.vh-map-tiles-dark {
+  filter: invert(1) hue-rotate(180deg) brightness(0.84) contrast(0.95) saturate(0.28);
+}
+
+.vh-map-tiles-nordic {
+  filter: saturate(0.55) brightness(1.03) contrast(0.94);
+}
+
+.vh-map-tiles-poster {
+  filter: sepia(0.14) saturate(0.75) contrast(0.96);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.safe-pb {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+}
+
+.safe-pt {
+  padding-top: max(env(safe-area-inset-top, 0px), 10px);
+}
+
+/* Editorial tactile slider */
+input[type='range'].velo-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].velo-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5B8298 0%, #6D8770 50%, #C26B41 100%);
+}
+
+input[type='range'].velo-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--vh-surface);
+  border: 3px solid var(--vh-accent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  margin-top: -8px;
+}
+
+input[type='range'].velo-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5B8298 0%, #6D8770 50%, #C26B41 100%);
+}
+
+input[type='range'].velo-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--vh-surface);
+  border: 3px solid var(--vh-accent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+}

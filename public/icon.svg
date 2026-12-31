@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#09090B"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#27272A" stroke-width="8"/>
+  <!-- Stylized V + cycling telemetry arc -->
+  <path d="M128 336 A144 144 0 1 1 384 336" stroke="#27272A" stroke-width="20" stroke-linecap="round"/>
+  <path d="M128 336 A144 144 0 0 1 320 124" stroke="#A3E635" stroke-width="20" stroke-linecap="round"/>
+  <path d="M156 196 L256 364 L356 196" stroke="#F4F4F5" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="256" cy="364" r="14" fill="#A3E635"/>
+  <circle cx="320" cy="124" r="14" fill="#A3E635"/>
+</svg>

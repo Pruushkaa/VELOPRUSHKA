@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#D9CFC1"/>
+      <stop offset="48%" stop-color="#EDE5D9"/>
+      <stop offset="100%" stop-color="#F6EADF"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="72%" cy="28%" r="36%">
+      <stop offset="0%" stop-color="#FFF9EE" stop-opacity="0.95"/>
+      <stop offset="35%" stop-color="#F0C79E" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#F0C79E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="m1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9A9F99"/>
+      <stop offset="100%" stop-color="#C8C4B8"/>
+    </linearGradient>
+    <linearGradient id="m2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5B7065"/>
+      <stop offset="100%" stop-color="#3F564A"/>
+    </linearGradient>
+    <linearGradient id="m3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2C4A3E"/>
+      <stop offset="100%" stop-color="#1B3028"/>
+    </linearGradient>
+    <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="60%" stop-color="#F6F5F1" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#F6F5F1" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1B1917" stop-opacity="0.06"/>
+      <stop offset="55%" stop-color="#1B1917" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#1B1917" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="800" height="480" fill="url(#sky)"/>
+  <rect width="800" height="480" fill="url(#sun)"/>
+
+  <!-- Subtle editorial contour lines -->
+  <path d="M-20 120 Q200 80 420 140 T820 110" stroke="#B85432" stroke-opacity="0.12" stroke-width="1" fill="none"/>
+  <path d="M-20 155 Q230 115 460 175 T820 140" stroke="#B85432" stroke-opacity="0.08" stroke-width="1" fill="none"/>
+
+  <!-- Sun disk -->
+  <circle cx="578" cy="132" r="40" fill="#FFF7EB" opacity="0.88"/>
+
+  <!-- Far Alpine peaks -->
+  <path d="M-10 310 L95 190 L175 235 L295 148 L390 220 L510 162 L620 228 L725 170 L820 245 L820 480 L-10 480 Z" fill="url(#m1)"/>
+  <!-- Sunlit snow facets -->
+  <path d="M295 148 L335 195 L302 204 L295 148 Z" fill="#F8F3EB" opacity="0.55"/>
+  <path d="M510 162 L552 205 L516 212 L510 162 Z" fill="#F8F3EB" opacity="0.5"/>
+  <path d="M95 190 L125 222 L98 228 Z" fill="#F8F3EB" opacity="0.45"/>
+
+  <!-- Valley mist -->
+  <rect x="0" y="210" width="800" height="110" fill="url(#mist)"/>
+
+  <!-- Mid-ground pine ridge -->
+  <path d="M-10 340 Q140 250 280 288 T560 270 T820 300 L820 480 L-10 480 Z" fill="url(#m2)"/>
+
+  <!-- Foreground slope -->
+  <path d="M-10 385 Q200 315 430 348 T820 325 L820 480 L-10 480 Z" fill="url(#m3)"/>
+
+  <!-- Winding alpine pass road -->
+  <path d="M270 480 C340 420 510 410 480 368 C455 335 305 340 315 308 C322 288 380 282 405 270"
+        stroke="#E8DFD1" stroke-opacity="0.72" stroke-width="11" stroke-linecap="round" fill="none"/>
+  <path d="M270 480 C340 420 510 410 480 368 C455 335 305 340 315 308 C322 288 380 282 405 270"
+        stroke="#B85432" stroke-opacity="0.4" stroke-width="1.5" stroke-dasharray="6 8" stroke-linecap="round" fill="none"/>
+
+  <!-- Terracotta cyclist marker dot on the pass -->
+  <circle cx="480" cy="368" r="6" fill="#B85432" stroke="#F6F5F1" stroke-width="2"/>
+
+  <!-- Readability vignette -->
+  <rect width="800" height="480" fill="url(#shade)"/>
+</svg>
