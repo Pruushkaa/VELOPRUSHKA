@@ -286,16 +286,37 @@ export function MapTab({ theme, bike, location, onOpenLiveHUD }: MapTabProps) {
                 className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0"
                 style={{
                   backgroundColor:
-                    result.removedPoints > 0 ? 'var(--vh-ok-soft)' : 'var(--vh-surface)',
-                  color: result.removedPoints > 0 ? 'var(--vh-ok)' : 'var(--vh-text-muted)',
+                    result.clusters.length > 0 ? 'var(--vh-ok-soft)' : 'var(--vh-surface)',
+                  color: result.clusters.length > 0 ? 'var(--vh-ok)' : 'var(--vh-text-muted)',
                 }}
               >
-                {result.removedPoints > 0 ? 'Помехи убраны' : 'Трек чистый'}
+                {result.clusters.length > 0 ? `Исправлено: ${result.clusters.length}` : 'Трек чистый'}
               </span>
             </div>
 
-            {/* Spoofing Report Banner */}
-            {result.removedPoints > 0 && (
+            {/* Always-visible Sensitivity Mode Selector */}
+            <div className="grid grid-cols-3 gap-1">
+              {(['gentle', 'balanced', 'strict'] as CleanSensitivity[]).map((mode) => (
+                <button
+                  key={mode}
+                  onClick={() => handleChangeSensitivity(mode)}
+                  className="h-7 rounded-lg text-[10px] font-bold border transition"
+                  style={{
+                    backgroundColor:
+                      sensitivity === mode ? 'var(--vh-accent)' : 'var(--vh-surface)',
+                    borderColor:
+                      sensitivity === mode ? 'var(--vh-accent)' : 'var(--vh-border)',
+                    color:
+                      sensitivity === mode ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
+                  }}
+                >
+                  {SENSITIVITY_CONFIG[mode].label} ({SENSITIVITY_CONFIG[mode].maxSpeedKmh})
+                </button>
+              ))}
+            </div>
+
+            {/* Spoofing / GPS Gap Report Banner */}
+            {result.clusters.length > 0 && (
               <div
                 className="rounded-xl p-3 border space-y-2"
                 style={{
@@ -306,44 +327,37 @@ export function MapTab({ theme, bike, location, onOpenLiveHUD }: MapTabProps) {
                 <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--vh-ok)' }}>
                   <span className="flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4" />
-                    Обнаружен спуффинг: {result.clusters.length} уч.
+                    Помехи / разрывы: {result.clusters.length} уч.
                   </span>
-                  <span className="tabular-nums">−{result.removedDistanceKm.toFixed(1)} км</span>
+                  {result.removedDistanceKm > 0 && (
+                    <span className="tabular-nums">−{result.removedDistanceKm.toFixed(1)} км</span>
+                  )}
                 </div>
                 <p className="text-[11px]" style={{ color: 'var(--vh-text)' }}>
-                  Удалено <strong className="tabular-nums">{result.removedPoints}</strong> ложных
-                  точек (макс. скачок{' '}
-                  <strong className="tabular-nums">
-                    {Math.max(...result.clusters.map((c) => c.maxJumpKm)).toFixed(1)} км
-                  </strong>
-                  ).{' '}
+                  {result.removedPoints > 0 ? (
+                    <>
+                      Удалено <strong className="tabular-nums">{result.removedPoints}</strong> ложных
+                      точек (макс. скачок{' '}
+                      <strong className="tabular-nums">
+                        {Math.max(...result.clusters.map((c) => c.maxJumpKm)).toFixed(1)} км
+                      </strong>
+                      ).{' '}
+                    </>
+                  ) : (
+                    <>
+                      Найдены длинные прямые прострелы (до{' '}
+                      <strong className="tabular-nums">
+                        {Math.max(...result.clusters.map((c) => c.maxJumpKm)).toFixed(1)} км
+                      </strong>
+                      ).{' '}
+                    </>
+                  )}
                   {snapping
-                    ? 'Прокладываем разрыв по дорогам...'
+                    ? 'Прокладываем по дорогам...'
                     : result.roadsSnapped
-                    ? 'Разрыв аккуратно проложен по дорогам (OSRM).'
+                    ? 'Участки проложены по реальным дорогам (OSRM).'
                     : 'Точки соединены напрямую.'}
                 </p>
-
-                {/* Sensitivity Mode */}
-                <div className="grid grid-cols-3 gap-1">
-                  {(['gentle', 'balanced', 'strict'] as CleanSensitivity[]).map((mode) => (
-                    <button
-                      key={mode}
-                      onClick={() => handleChangeSensitivity(mode)}
-                      className="h-7 rounded-lg text-[10px] font-bold border transition"
-                      style={{
-                        backgroundColor:
-                          sensitivity === mode ? 'var(--vh-accent)' : 'var(--vh-surface)',
-                        borderColor:
-                          sensitivity === mode ? 'var(--vh-accent)' : 'var(--vh-border)',
-                        color:
-                          sensitivity === mode ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
-                      }}
-                    >
-                      {SENSITIVITY_CONFIG[mode].label} ({SENSITIVITY_CONFIG[mode].maxSpeedKmh})
-                    </button>
-                  ))}
-                </div>
 
                 {/* Before / After Toggle */}
                 <div className="grid grid-cols-2 gap-1.5 pt-0.5">
@@ -474,7 +488,7 @@ export function MapTab({ theme, bike, location, onOpenLiveHUD }: MapTabProps) {
             </div>
 
             <div className="flex gap-2">
-              {result.removedPoints > 0 && (
+              {result.clusters.length > 0 && (
                 <button
                   onClick={handleDownloadCleanedGpx}
                   className="h-11 px-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shrink-0"

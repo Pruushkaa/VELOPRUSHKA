@@ -174,7 +174,7 @@ export function WorkoutCleanMap({ result, showCleaned, theme }: WorkoutCleanMapP
                 По дорогам
               </span>
             )}
-            {result.removedPoints > 0 && (
+            {result.clusters.length > 0 && (
               <span className="inline-flex items-center gap-1 opacity-80">
                 <span className="w-3 border-t-2 border-dashed border-[#E63946]" />
                 Помехи

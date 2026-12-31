@@ -13,11 +13,35 @@ export type CleanSensitivity = 'gentle' | 'balanced' | 'strict';
 
 export const SENSITIVITY_CONFIG: Record<
   CleanSensitivity,
-  { label: string; maxSpeedKmh: number; minJumpKm: number; maxStepNoTimeKm: number }
+  {
+    label: string;
+    maxSpeedKmh: number;
+    minJumpKm: number;
+    maxStepNoTimeKm: number;
+    maxDirectChordKm: number;
+  }
 > = {
-  gentle: { label: 'Щадящий', maxSpeedKmh: 78, minJumpKm: 0.35, maxStepNoTimeKm: 2.0 },
-  balanced: { label: 'Баланс', maxSpeedKmh: 65, minJumpKm: 0.22, maxStepNoTimeKm: 1.2 },
-  strict: { label: 'Строгий', maxSpeedKmh: 52, minJumpKm: 0.14, maxStepNoTimeKm: 0.7 },
+  gentle: {
+    label: 'Щадящий',
+    maxSpeedKmh: 78,
+    minJumpKm: 0.35,
+    maxStepNoTimeKm: 2.0,
+    maxDirectChordKm: 1.2,
+  },
+  balanced: {
+    label: 'Баланс',
+    maxSpeedKmh: 65,
+    minJumpKm: 0.22,
+    maxStepNoTimeKm: 1.2,
+    maxDirectChordKm: 0.65,
+  },
+  strict: {
+    label: 'Строгий',
+    maxSpeedKmh: 52,
+    minJumpKm: 0.14,
+    maxStepNoTimeKm: 0.7,
+    maxDirectChordKm: 0.35,
+  },
 };
 
 export interface SpoofCluster {
@@ -262,7 +286,8 @@ export function cleanSpoofedTrack(
   raw: ParsedWorkout,
   sensitivity: CleanSensitivity = 'balanced'
 ): CleanedWorkoutResult {
-  const { maxSpeedKmh, minJumpKm, maxStepNoTimeKm } = SENSITIVITY_CONFIG[sensitivity];
+  const { maxSpeedKmh, minJumpKm, maxStepNoTimeKm, maxDirectChordKm } =
+    SENSITIVITY_CONFIG[sensitivity];
 
   const pts = raw.points;
   if (pts.length < 4) {
@@ -294,12 +319,32 @@ export function cleanSpoofedTrack(
         : null;
     const speedKmh = dtHours && dtHours > 0 ? segKm / dtHours : null;
 
-    // Conservative check: ignore tiny GPS drift, only trigger on real teleport spikes
-    const isJump =
+    // Rule A: physically impossible teleport spike / spoofing excursion
+    const isTeleport =
       (speedKmh !== null && speedKmh > maxSpeedKmh && segKm >= minJumpKm) ||
       (speedKmh === null && segKm > maxStepNoTimeKm);
 
-    if (!isJump) {
+    // Rule B: long straight GPS-dropout chord cutting across buildings (slow avg speed due to long gap)
+    const isSparseChord = !isTeleport && segKm >= maxDirectChordKm;
+
+    if (isSparseChord) {
+      clusters.push({
+        startIndex: i,
+        endIndex: i,
+        removedCount: 0,
+        maxJumpKm: Number(segKm.toFixed(2)),
+        removedKm: 0,
+        durationSec: dtHours ? Math.round(dtHours * 3600) : 0,
+        anchor,
+        resume: curr,
+      });
+      removedSegments.push({ from: anchor, to: curr });
+      kept.push(curr);
+      i++;
+      continue;
+    }
+
+    if (!isTeleport) {
       kept.push(curr);
       i++;
       continue;
