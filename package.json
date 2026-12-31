@@ -5,10 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:public": "vite --mode public",
     "build": "tsc -b && vite build",
+    "build:personal": "tsc -b && vite build --mode personal",
+    "build:public": "tsc -b && vite build --mode public",
     "lint": "oxlint",
     "preview": "vite preview",
-    "android:sync": "npm run build && npx cap sync android"
+    "android:sync": "npm run build && npx cap sync android",
+    "android:sync:public": "npm run build:public && npx cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",

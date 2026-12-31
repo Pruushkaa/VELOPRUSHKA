@@ -7,9 +7,11 @@ import { GarageTab } from './components/GarageTab';
 import { Header } from './components/Header';
 import { LiveRideHUD } from './components/LiveRideHUD';
 import { MapTab } from './components/MapTab';
+import { OnboardingModal } from './components/OnboardingModal';
 import { RideTab } from './components/RideTab';
 import { SettingsModal } from './components/SettingsModal';
 import { ToolsTab } from './components/ToolsTab';
+import { IS_PUBLIC_EDITION } from './config/edition';
 import { db, seedDatabaseIfNeeded } from './db';
 import { THEMES } from './themes';
 import type { ComponentItem, DesignTheme, DiagnosticRecord, TabId } from './types';
@@ -20,6 +22,7 @@ export default function App() {
   const [addRideOpen, setAddRideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [liveHudOpen, setLiveHudOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   useEffect(() => {
     seedDatabaseIfNeeded().then(() => setReady(true));
@@ -38,8 +41,10 @@ export default function App() {
     await db.settings.update('default', { theme });
   };
 
-  const bikes = useLiveQuery(() => db.bikes.toArray(), []) ?? [];
+  const bikesQuery = useLiveQuery(() => db.bikes.toArray(), []);
+  const bikes = bikesQuery ?? [];
   const activeBike = bikes.find((b) => b.id === settings?.activeBikeId) ?? bikes[0];
+  const needsOnboarding = IS_PUBLIC_EDITION && bikesQuery !== undefined && bikesQuery.length === 0;
 
   const components =
     useLiveQuery<ComponentItem[]>(
@@ -180,6 +185,17 @@ export default function App() {
         settings={settings}
         theme={activeTheme}
         onChangeTheme={handleChangeTheme}
+        onOpenGuide={() => {
+          setSettingsOpen(false);
+          setGuideOpen(true);
+        }}
+      />
+
+      <OnboardingModal
+        open={needsOnboarding || guideOpen}
+        canClose={!needsOnboarding}
+        onClose={() => setGuideOpen(false)}
+        onComplete={() => setGuideOpen(false)}
       />
 
       <LiveRideHUD

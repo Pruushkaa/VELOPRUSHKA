@@ -5,11 +5,13 @@ import {
   CheckCircle2,
   Database,
   Download,
+  HelpCircle,
   Palette,
   Smartphone,
   Upload,
   X,
 } from 'lucide-react';
+import { IS_PUBLIC_EDITION } from '../config/edition';
 import { db, exportBackup, importBackup } from '../db';
 import { THEME_LIST } from '../themes';
 import type { AppSettings, BackupData, DesignTheme, ThermalPreference } from '../types';
@@ -20,9 +22,17 @@ interface SettingsModalProps {
   settings?: AppSettings;
   theme: DesignTheme;
   onChangeTheme: (theme: DesignTheme) => void;
+  onOpenGuide: () => void;
 }
 
-export function SettingsModal({ open, onClose, settings, theme, onChangeTheme }: SettingsModalProps) {
+export function SettingsModal({
+  open,
+  onClose,
+  settings,
+  theme,
+  onChangeTheme,
+  onOpenGuide,
+}: SettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -273,11 +283,20 @@ export function SettingsModal({ open, onClose, settings, theme, onChangeTheme }:
                 </div>
               </div>
 
+              <button
+                onClick={onOpenGuide}
+                className="w-full h-11 rounded-2xl vh-surface-alt text-xs font-bold flex items-center justify-center gap-2 transition"
+                style={{ color: 'var(--vh-text)' }}
+              >
+                <HelpCircle className="w-4 h-4" style={{ color: 'var(--vh-accent)' }} />
+                Гайд по приложению
+              </button>
+
               <p
                 className="text-center text-[11px] tabular-nums pt-1"
                 style={{ color: 'var(--vh-text-soft)' }}
               >
-                VELOPRUSHKA v2.0 · PWA
+                VELOPRUSHKA v1.1 · {IS_PUBLIC_EDITION ? 'Публичная версия' : 'Личная версия'}
               </p>
             </div>
           </motion.div>

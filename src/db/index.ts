@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { IS_PUBLIC_EDITION } from '../config/edition';
 import type {
   AppSettings,
   BackupData,
@@ -108,13 +109,20 @@ export const DEFAULT_COMPONENTS: Omit<ComponentItem, 'id' | 'bikeId'>[] = [
   },
 ];
 
-export const DEFAULT_CHECKLIST: Omit<ChecklistItem, 'id'>[] = [
-  { label: 'Давление в шинах', detail: 'Schwalbe Smart Sam 2.1" (2.0–3.5 бар)', checked: false, sortOrder: 1 },
-  { label: 'Фонари и габарит', detail: 'Передний свет и задний красный', checked: false, sortOrder: 2 },
-  { label: 'Вода / изотоник', detail: 'Минимум 1 фляга на час', checked: false, sortOrder: 3 },
-  { label: 'Мультитул и запаска', detail: 'Камера 27.5", монтажки, насос', checked: false, sortOrder: 4 },
-  { label: 'Заглушка руля (справа)', detail: 'Проверить торцевую заглушку грипса', checked: false, sortOrder: 5 },
-];
+export const DEFAULT_CHECKLIST: Omit<ChecklistItem, 'id'>[] = IS_PUBLIC_EDITION
+  ? [
+      { label: 'Давление в шинах', detail: 'Проверить перед выездом', checked: false, sortOrder: 1 },
+      { label: 'Фонари и габарит', detail: 'Передний свет и задний красный', checked: false, sortOrder: 2 },
+      { label: 'Вода / изотоник', detail: 'Минимум 1 фляга на час', checked: false, sortOrder: 3 },
+      { label: 'Мультитул и запаска', detail: 'Камера, монтажки, насос', checked: false, sortOrder: 4 },
+    ]
+  : [
+      { label: 'Давление в шинах', detail: 'Schwalbe Smart Sam 2.1" (2.0–3.5 бар)', checked: false, sortOrder: 1 },
+      { label: 'Фонари и габарит', detail: 'Передний свет и задний красный', checked: false, sortOrder: 2 },
+      { label: 'Вода / изотоник', detail: 'Минимум 1 фляга на час', checked: false, sortOrder: 3 },
+      { label: 'Мультитул и запаска', detail: 'Камера 27.5", монтажки, насос', checked: false, sortOrder: 4 },
+      { label: 'Заглушка руля (справа)', detail: 'Проверить торцевую заглушку грипса', checked: false, sortOrder: 5 },
+    ];
 
 export function getInitialCubeDiagnostics(bikeId: number): Omit<DiagnosticRecord, 'id'>[] {
   const now = new Date().toISOString();
@@ -182,44 +190,52 @@ export function seedDatabaseIfNeeded(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     const bikeCount = await db.bikes.count();
-    let bikeId: number;
+    let bikeId: number | null = null;
 
-    if (bikeCount === 0) {
-      const now = new Date().toISOString();
-      bikeId = await db.bikes.add({
-        name: 'Cube 2018 · 27.5"',
-        type: 'mtb',
-        totalKm: 0,
-        photoDataUrl: CUBE_2018_PHOTO,
-        specs: CUBE_2018_SPECS,
-        createdAt: now,
-      });
-
-      await db.components.bulkAdd(
-        DEFAULT_COMPONENTS.map((item) => ({
-          ...item,
-          bikeId,
-          lastServicedAt: now,
-          lastServicedOdometer: 0,
-        }))
-      );
-    } else {
-      const firstBike = await db.bikes.toCollection().first();
-      bikeId = firstBike!.id!;
-      // Safely enrich existing default bike with user's Cube 2018 profile & specs without losing rides
-      if (firstBike && !firstBike.specs?.length) {
-        await db.bikes.update(bikeId, {
-          name: firstBike.name === 'Мой велосипед' ? 'Cube 2018 · 27.5"' : firstBike.name,
-          type: 'mtb',
-          photoDataUrl: firstBike.photoDataUrl || CUBE_2018_PHOTO,
-          specs: CUBE_2018_SPECS,
-        });
+    if (IS_PUBLIC_EDITION) {
+      // Public edition: do NOT seed personal Cube 2018 — user adds their own bike in onboarding!
+      if (bikeCount > 0) {
+        const firstBike = await db.bikes.toCollection().first();
+        bikeId = firstBike?.id ?? null;
       }
-    }
+    } else {
+      // Personal edition: pre-load Cube 2018 · 27.5" with specs, photo, and initial inspection
+      if (bikeCount === 0) {
+        const now = new Date().toISOString();
+        bikeId = await db.bikes.add({
+          name: 'Cube 2018 · 27.5"',
+          type: 'mtb',
+          totalKm: 0,
+          photoDataUrl: CUBE_2018_PHOTO,
+          specs: CUBE_2018_SPECS,
+          createdAt: now,
+        });
 
-    const diagCount = await db.diagnostics.count();
-    if (diagCount === 0) {
-      await db.diagnostics.bulkAdd(getInitialCubeDiagnostics(bikeId));
+        await db.components.bulkAdd(
+          DEFAULT_COMPONENTS.map((item) => ({
+            ...item,
+            bikeId: bikeId!,
+            lastServicedAt: now,
+            lastServicedOdometer: 0,
+          }))
+        );
+      } else {
+        const firstBike = await db.bikes.toCollection().first();
+        bikeId = firstBike!.id!;
+        if (firstBike && !firstBike.specs?.length) {
+          await db.bikes.update(bikeId, {
+            name: firstBike.name === 'Мой велосипед' ? 'Cube 2018 · 27.5"' : firstBike.name,
+            type: 'mtb',
+            photoDataUrl: firstBike.photoDataUrl || CUBE_2018_PHOTO,
+            specs: CUBE_2018_SPECS,
+          });
+        }
+      }
+
+      const diagCount = await db.diagnostics.count();
+      if (diagCount === 0 && bikeId !== null) {
+        await db.diagnostics.bulkAdd(getInitialCubeDiagnostics(bikeId));
+      }
     }
 
     const checklistCount = await db.checklist.count();
@@ -236,7 +252,7 @@ export function seedDatabaseIfNeeded(): Promise<void> {
         activeBikeId: bikeId,
         cachedWeather: null,
       });
-    } else if (!existingSettings.activeBikeId) {
+    } else if (!existingSettings.activeBikeId && bikeId !== null) {
       await db.settings.update('default', { activeBikeId: bikeId });
     }
   })();
