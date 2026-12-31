@@ -333,7 +333,7 @@ export function SettingsModal({
                 className="text-center text-[11px] tabular-nums pt-1"
                 style={{ color: 'var(--vh-text-soft)' }}
               >
-                VELOPRUSHKA v1.4
+                VELOPRUSHKA v1.4.1
               </p>
             </div>
           </motion.div>
