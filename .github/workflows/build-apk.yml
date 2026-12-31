@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        edition: [personal, public]
+        edition: [public]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

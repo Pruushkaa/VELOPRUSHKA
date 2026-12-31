@@ -12,7 +12,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { IS_PUBLIC_EDITION } from '../config/edition';
 import { db, exportBackup, importBackup } from '../db';
 import { THEME_LIST } from '../themes';
 import type { AppSettings, AuthSession, BackupData, DesignTheme, ThermalPreference } from '../types';
@@ -334,7 +333,7 @@ export function SettingsModal({
                 className="text-center text-[11px] tabular-nums pt-1"
                 style={{ color: 'var(--vh-text-soft)' }}
               >
-                VELOPRUSHKA v1.1 · {IS_PUBLIC_EDITION ? 'Публичная версия' : 'Личная версия'}
+                VELOPRUSHKA v1.4
               </p>
             </div>
           </motion.div>

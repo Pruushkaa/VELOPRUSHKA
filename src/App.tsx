@@ -13,7 +13,6 @@ import { RideTab } from './components/RideTab';
 import { SettingsModal } from './components/SettingsModal';
 import { SocialHub } from './components/social/SocialHub';
 import { ToolsTab } from './components/ToolsTab';
-import { IS_PUBLIC_EDITION } from './config/edition';
 import { db, seedDatabaseIfNeeded } from './db';
 import { fetchCurrentUser, loadAuthSession } from './services/auth';
 import { realtimeClient } from './services/realtime';
@@ -166,7 +165,7 @@ export default function App() {
   const bikesQuery = useLiveQuery(() => db.bikes.toArray(), []);
   const bikes = bikesQuery ?? [];
   const activeBike = bikes.find((b) => b.id === settings?.activeBikeId) ?? bikes[0];
-  const needsOnboarding = IS_PUBLIC_EDITION && bikesQuery !== undefined && bikesQuery.length === 0;
+  const needsOnboarding = bikesQuery !== undefined && bikesQuery.length === 0;
 
   const components =
     useLiveQuery<ComponentItem[]>(

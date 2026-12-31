@@ -76,6 +76,7 @@ export function SocialHub({
     pendingChatPartnerId ? 'chats' : 'profile'
   );
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [myProfile, setMyProfile] = useState<SocialProfile | null>(null);
@@ -109,6 +110,7 @@ export function SocialHub({
   const loadAll = useCallback(async () => {
     if (!session) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [meRes, feedRes, friendsRes, chatsRes] = await Promise.all([
         fetchMyProfile(session),
@@ -127,7 +129,9 @@ export function SocialHub({
         onSessionChange(chatsRes.session);
       }
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : 'Не удалось загрузить данные.', 'err');
+      const msg = err instanceof Error ? err.message : 'Не удалось загрузить данные.';
+      setLoadError(msg);
+      showNotice(msg, 'err');
     } finally {
       setLoading(false);
     }
@@ -774,8 +778,34 @@ export function SocialHub({
       )}
 
       {hubTab === 'profile' && !isViewingOther && !myProfile && (
-        <div className="vh-card p-6 text-center text-xs" style={{ color: 'var(--vh-text-muted)' }}>
-          {loading ? 'Загрузка профиля...' : 'Не удалось загрузить профиль. Попробуй обновить.'}
+        <div className="vh-card p-6 text-center text-xs space-y-3" style={{ color: 'var(--vh-text-muted)' }}>
+          {loading ? (
+            <p>Загрузка профиля...</p>
+          ) : (
+            <>
+              <p className="font-semibold" style={{ color: 'var(--vh-text)' }}>
+                {loadError || 'Не удалось загрузить профиль.'}
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadAll()}
+                  className="h-9 px-4 rounded-xl text-xs font-semibold"
+                  style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
+                >
+                  Повторить
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenAccount}
+                  className="h-9 px-4 rounded-xl text-xs font-semibold vh-surface-alt"
+                  style={{ color: 'var(--vh-text)' }}
+                >
+                  Настройки сервера
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 

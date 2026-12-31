@@ -103,13 +103,21 @@ export async function rawRequest<T>(
   }
 
   let res: Response;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
   try {
     res = await fetch(`${base}${path}`, {
       ...options,
       headers,
+      signal: options.signal ?? controller.signal,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Сервер не отвечает (таймаут 12 сек). Проверь, что бэкенд запущен и доступен.');
+    }
     throw new Error('Нет связи с сервером. Проверь адрес и интернет.');
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 
   const text = await res.text();
