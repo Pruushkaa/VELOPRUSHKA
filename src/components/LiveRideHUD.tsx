@@ -127,31 +127,66 @@ export function LiveRideHUD({ open, onClose, bike, theme }: LiveRideHUDProps) {
     return () => clearInterval(timer);
   }, [open, running]);
 
-  // Immediately request native location permission & grab initial fix when HUD opens
+  // Two-stage instant location lock:
+  // 1) Fast cached / Wi-Fi / cell fix (<0.5s even indoors)
+  // 2) Seamless upgrade to high-accuracy GNSS (GPS+GLONASS+Galileo)
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    let gotAnyFix = false;
+
+    const applyPos = (pos: {
+      latitude: number;
+      longitude: number;
+      altitude: number | null;
+      accuracy: number | null;
+    }) => {
+      if (cancelled) return;
+      gotAnyFix = true;
+      setCurrentPos({ lat: pos.latitude, lon: pos.longitude });
+      if (pos.altitude !== null && Number.isFinite(pos.altitude)) {
+        setElevationM(pos.altitude);
+      }
+      if (pos.accuracy !== null && Number.isFinite(pos.accuracy)) {
+        setAccuracyM(Math.round(pos.accuracy));
+        setSignalState(pos.accuracy > 35 ? 'weak' : 'ok');
+      }
+      setGpsError('');
+    };
+
     (async () => {
+      const ok = await ensureLocationPermission();
+      if (!ok || cancelled) return;
+
+      // Stage 1: Instant coarse/cached fix so map snaps to you immediately indoors
       try {
-        const ok = await ensureLocationPermission();
-        if (!ok || cancelled) return;
-        const pos = await getCurrentLocationSafe(locSource === 'gnss');
-        if (cancelled) return;
-        setCurrentPos({ lat: pos.latitude, lon: pos.longitude });
-        if (pos.altitude !== null && Number.isFinite(pos.altitude)) {
-          setElevationM(pos.altitude);
-        }
-        if (pos.accuracy !== null && Number.isFinite(pos.accuracy)) {
-          setAccuracyM(Math.round(pos.accuracy));
-          setSignalState(pos.accuracy > 35 ? 'weak' : 'ok');
-        }
-        setGpsError('');
+        const fastPos = await getCurrentLocationSafe(false, {
+          timeout: 3500,
+          maximumAge: 120000,
+        });
+        applyPos(fastPos);
       } catch {
-        if (!cancelled) {
-          setGpsError('Не удалось получить координаты. Проверьте GPS или нажмите «→ Сеть/Wi-Fi».');
+        // Proceed to fine GNSS attempt
+      }
+
+      // Stage 2: High-precision GNSS upgrade when in GNSS mode
+      if (locSource === 'gnss' && !cancelled) {
+        try {
+          const finePos = await getCurrentLocationSafe(true, {
+            timeout: 12000,
+            maximumAge: 2000,
+          });
+          applyPos(finePos);
+        } catch {
+          if (!cancelled && !gotAnyFix) {
+            setGpsError('В здании слабый GNSS. Переключите на «→ Сеть/Wi-Fi» или выйдите на улицу.');
+          }
         }
+      } else if (!cancelled && !gotAnyFix) {
+        setGpsError('Не удалось получить координаты по сети/Wi-Fi.');
       }
     })();
+
     return () => {
       cancelled = true;
     };

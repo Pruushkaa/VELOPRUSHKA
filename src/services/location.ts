@@ -27,13 +27,19 @@ export async function ensureLocationPermission(): Promise<boolean> {
   return typeof navigator !== 'undefined' && 'geolocation' in navigator;
 }
 
-export async function getCurrentLocationSafe(enableHighAccuracy = true): Promise<SimpleCoords> {
+export async function getCurrentLocationSafe(
+  enableHighAccuracy = true,
+  options: { timeout?: number; maximumAge?: number } = {}
+): Promise<SimpleCoords> {
+  const timeout = options.timeout ?? (enableHighAccuracy ? 12000 : 4000);
+  const maximumAge = options.maximumAge ?? (enableHighAccuracy ? 2000 : 60000);
+
   if (Capacitor.isNativePlatform()) {
     await ensureLocationPermission();
     const pos = await Geolocation.getCurrentPosition({
       enableHighAccuracy,
-      timeout: 12000,
-      maximumAge: 5000,
+      timeout,
+      maximumAge,
     });
     return {
       latitude: pos.coords.latitude,
@@ -59,7 +65,7 @@ export async function getCurrentLocationSafe(enableHighAccuracy = true): Promise
           speed: pos.coords.speed ?? null,
         }),
       (err) => reject(err),
-      { enableHighAccuracy, timeout: 10000, maximumAge: 5000 }
+      { enableHighAccuracy, timeout, maximumAge }
     );
   });
 }
