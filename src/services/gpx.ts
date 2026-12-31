@@ -312,18 +312,34 @@ export function cleanSpoofedTrack(
     let reconnected = false;
     let resumePt: TrackPoint | null = null;
 
+    // Track the centroid of the spoofed excursion (e.g., Sheremetyevo airport cluster)
+    let sumSpoofLat = curr.lat;
+    let sumSpoofLon = curr.lon;
+    let spoofCount = 1;
+
     while (j < pts.length) {
       const cand = pts[j];
       const prevBad = pts[j - 1];
       const stepKm = haversineKm(prevBad.lat, prevBad.lon, cand.lat, cand.lon);
       const distFromAnchor = haversineKm(anchor.lat, anchor.lon, cand.lat, cand.lon);
+      const spoofLat = sumSpoofLat / spoofCount;
+      const spoofLon = sumSpoofLon / spoofCount;
+      const distFromSpoofCenter = haversineKm(spoofLat, spoofLon, cand.lat, cand.lon);
+
       const dtFromAnchorH =
         cand.time && anchor.time && cand.time > anchor.time
           ? (cand.time - anchor.time) / 3600000
           : null;
 
+      // Cap reachable radius so long airport spoofing (20+ min) never grows large enough to swallow Sheremetyevo
       const reachableKm =
-        dtFromAnchorH !== null ? Math.max(0.8, dtFromAnchorH * 42 + 0.35) : 3.5;
+        dtFromAnchorH !== null
+          ? Math.min(8.5, Math.max(0.9, dtFromAnchorH * 28 + 0.5))
+          : 3.5;
+
+      // Crucial invariant: never reconnect to a point that is still inside the spoofed cluster!
+      const farFromSpoofCenter =
+        maxJumpKm < 3.5 || distFromSpoofCenter > Math.max(2.0, maxJumpKm * 0.45);
 
       const nextOk =
         j + 1 >= pts.length ||
@@ -337,7 +353,8 @@ export function cleanSpoofedTrack(
           return nH === null ? nKm < maxStepNoTimeKm : nKm / nH <= maxSpeedKmh;
         })();
 
-      if (distFromAnchor <= reachableKm && nextOk) {
+      // Only accept reconnection when point is BOTH near the real route AND escaped the spoofed cluster
+      if (distFromAnchor <= reachableKm && farFromSpoofCenter && nextOk) {
         clusterEnd = j - 1;
         reconnected = true;
         resumePt = cand;
@@ -346,6 +363,9 @@ export function cleanSpoofedTrack(
 
       removedKm += stepKm;
       if (distFromAnchor > maxJumpKm) maxJumpKm = distFromAnchor;
+      sumSpoofLat += cand.lat;
+      sumSpoofLon += cand.lon;
+      spoofCount++;
       j++;
     }
 
