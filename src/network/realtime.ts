@@ -33,13 +33,18 @@ type RealtimeEventListener = (event: RealtimeEvent) => void;
 type RealtimeStateListener = (state: RealtimeConnectionState) => void;
 type SessionTokenRefresher = (session: AuthSession) => Promise<AuthSession | null>;
 
-const INITIAL_BACKOFF_MS = 500;
+const INITIAL_BACKOFF_MS = 800;
 const MAX_BACKOFF_MS = 15_000;
 const BACKOFF_JITTER_MS = 350;
-const CONNECT_HANDSHAKE_TIMEOUT_MS = 10_000;
-const HEARTBEAT_INTERVAL_MS = 18_000;
+const CONNECT_HANDSHAKE_TIMEOUT_MS = 8_000;
+const HEARTBEAT_INTERVAL_MS = 20_000;
 const HEARTBEAT_TIMEOUT_MS = 8_000;
-const FAST_RESUME_PROBE_TIMEOUT_MS = 3_500;
+const FAST_RESUME_PROBE_TIMEOUT_MS = 4_000;
+/**
+ * Maximum consecutive WebSocket handshake failures before disabling WS reconnect loop
+ * (prevents infinite 'reconnecting' state when backend or Nginx reverse proxy doesn't expose /ws).
+ */
+const MAX_CONSECUTIVE_WS_FAILURES = 3;
 
 class RealtimeManager {
   private ws: WebSocket | null = null;
@@ -58,8 +63,19 @@ class RealtimeManager {
   private manualClose = false;
   private backoffMs = INITIAL_BACKOFF_MS;
   private hasConnectedOnce = false;
+  private consecutiveFailures = 0;
+  private wsFallbackMode = false;
+  private lastWsError: string | null = null;
   private lastActivityAt = 0;
   private refreshingToken = false;
+
+  isFallbackHttpMode(): boolean {
+    return this.wsFallbackMode;
+  }
+
+  getLastWsError(): string | null {
+    return this.lastWsError;
+  }
 
   setTokenRefresher(refresher: SessionTokenRefresher): void {
     this.tokenRefresher = refresher;
@@ -130,8 +146,19 @@ class RealtimeManager {
       this.ws !== null &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING);
 
+    const targetChanged = prevWsUrl !== targetWsUrl || this.session?.user.id !== session.user.id;
     this.session = session;
     if (alreadyActiveForSameTarget) return;
+
+    if (targetChanged) {
+      this.wsFallbackMode = false;
+      this.consecutiveFailures = 0;
+      this.hasConnectedOnce = false;
+    }
+
+    if (this.wsFallbackMode) {
+      return;
+    }
 
     this.manualClose = false;
     this.backoffMs = INITIAL_BACKOFF_MS;
@@ -142,18 +169,27 @@ class RealtimeManager {
    * Forces immediate socket teardown and reconnect with backoff reset.
    * Called on interface handover (Wi-Fi <-> 4G, VPN toggle) or manual retry.
    */
-  forceReconnect(useBackoff = false): void {
+  forceReconnect(useBackoff = false, resetFallback = false): void {
     if (!this.session) return;
+    if (resetFallback) {
+      this.wsFallbackMode = false;
+      this.consecutiveFailures = 0;
+    }
+    if (this.wsFallbackMode) {
+      this.transitionState('disconnected');
+      return;
+    }
+
     this.manualClose = false;
     this.clearAllTimers();
     this.teardownActiveSocket();
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.transitionState('reconnecting');
+      this.transitionState('disconnected');
       return;
     }
 
-    if (useBackoff) {
+    if (useBackoff && this.hasConnectedOnce) {
       this.transitionState('reconnecting');
       this.scheduleReconnect(true);
     } else {
@@ -164,13 +200,14 @@ class RealtimeManager {
 
   /**
    * Called when app returns from background:
-   * - If socket is closed/connecting, reconnects immediately.
-   * - If socket appears OPEN, sends an immediate fast ping probe (3.5s) to catch silent VPN drops.
+   * - If WS endpoint previously proved unsupported (HTTP fallback mode), do not loop WS.
+   * - If socket is closed/connecting, reconnects cleanly.
+   * - If socket appears OPEN, sends an immediate fast ping probe (4s) to catch silent VPN drops.
    */
   verifyOrReconnectOnResume(): void {
-    if (!this.session) return;
+    if (!this.session || this.wsFallbackMode) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.transitionState('reconnecting');
+      this.transitionState('disconnected');
       return;
     }
 
@@ -199,6 +236,8 @@ class RealtimeManager {
     this.manualClose = true;
     this.session = null;
     this.hasConnectedOnce = false;
+    this.consecutiveFailures = 0;
+    this.wsFallbackMode = false;
     this.backoffMs = INITIAL_BACKOFF_MS;
     this.clearAllTimers();
     this.teardownActiveSocket();
@@ -232,9 +271,11 @@ class RealtimeManager {
     let socket: WebSocket;
     try {
       socket = new WebSocket(url);
-    } catch {
-      this.transitionState('reconnecting');
-      this.scheduleReconnect();
+    } catch (err) {
+      this.handleHandshakeFailure(
+        wsEndpoint,
+        err instanceof Error ? err.message : 'WebSocket init error'
+      );
       return;
     }
 
@@ -245,8 +286,7 @@ class RealtimeManager {
       if (this.ws === socket && socket.readyState === WebSocket.CONNECTING) {
         this.teardownActiveSocket();
         if (!this.manualClose && this.session) {
-          this.transitionState('reconnecting');
-          this.scheduleReconnect();
+          this.handleHandshakeFailure(wsEndpoint, 'WebSocket handshake timeout (8s)');
         }
       }
     }, CONNECT_HANDSHAKE_TIMEOUT_MS);
@@ -255,6 +295,9 @@ class RealtimeManager {
       if (this.ws !== socket) return;
       this.clearConnectTimeout();
       this.backoffMs = INITIAL_BACKOFF_MS;
+      this.consecutiveFailures = 0;
+      this.wsFallbackMode = false;
+      this.lastWsError = null;
       this.lastActivityAt = Date.now();
       const wasReconnect = this.hasConnectedOnce;
       this.hasConnectedOnce = true;
@@ -294,8 +337,6 @@ class RealtimeManager {
         return;
       }
 
-      this.transitionState('reconnecting');
-
       // Server closes with 4001 when access token expires (15m TTL)
       if (ev.code === 4001 && this.tokenRefresher && !this.refreshingToken) {
         this.refreshingToken = true;
@@ -303,17 +344,17 @@ class RealtimeManager {
         this.tokenRefresher(currentSession)
           .then((refreshed) => {
             if (this.manualClose) return;
-            if (refreshed) {
+            if (refreshed && refreshed.accessToken !== currentSession.accessToken) {
               this.session = refreshed;
               this.backoffMs = INITIAL_BACKOFF_MS;
-              this.openSocket(refreshed, 'reconnecting');
+              this.openSocket(refreshed, this.hasConnectedOnce ? 'reconnecting' : 'connecting');
             } else {
-              this.disconnect();
+              this.handleHandshakeFailure(wsEndpoint, 'WS 4001 Unauthorized');
             }
           })
           .catch(() => {
             if (!this.manualClose && this.session) {
-              this.scheduleReconnect();
+              this.handleHandshakeFailure(wsEndpoint, 'WS 4001 token refresh failed');
             }
           })
           .finally(() => {
@@ -322,7 +363,10 @@ class RealtimeManager {
         return;
       }
 
-      this.scheduleReconnect();
+      this.handleHandshakeFailure(
+        wsEndpoint,
+        `WS closed (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`
+      );
     };
 
     socket.onerror = () => {
@@ -364,8 +408,27 @@ class RealtimeManager {
     }, HEARTBEAT_INTERVAL_MS);
   }
 
+  private handleHandshakeFailure(wsEndpoint: string, reason: string): void {
+    this.consecutiveFailures += 1;
+    this.lastWsError = `${wsEndpoint} — ${reason}`;
+
+    // Stop infinite reconnect loop if WS endpoint fails 3 times in a row
+    // (e.g. Nginx reverse proxy only proxies /api/* and doesn't upgrade /ws).
+    if (this.consecutiveFailures >= MAX_CONSECUTIVE_WS_FAILURES) {
+      this.wsFallbackMode = true;
+      this.clearAllTimers();
+      this.transitionState('disconnected');
+      return;
+    }
+
+    this.transitionState(this.hasConnectedOnce ? 'reconnecting' : 'connecting');
+    this.scheduleReconnect();
+  }
+
   private scheduleReconnect(resetFirst = false): void {
-    if (this.manualClose || !this.session || this.reconnectTimer !== null) return;
+    if (this.manualClose || !this.session || this.wsFallbackMode || this.reconnectTimer !== null) {
+      return;
+    }
 
     if (resetFirst) {
       this.backoffMs = INITIAL_BACKOFF_MS;
@@ -377,12 +440,15 @@ class RealtimeManager {
 
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.session && !this.manualClose) {
+      if (this.session && !this.manualClose && !this.wsFallbackMode) {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-          this.transitionState('reconnecting');
+          this.transitionState('disconnected');
           return;
         }
-        this.openSocket(this.session, 'reconnecting');
+        this.openSocket(
+          this.session,
+          this.hasConnectedOnce ? 'reconnecting' : 'connecting'
+        );
       }
     }, delay);
   }
@@ -503,10 +569,12 @@ export function startNetworkLifecycleMonitor(
       debounceTimer = null;
       if (disposed) return;
 
-      if (reason === 'resume') {
+      if (reason === 'config_change') {
+        realtimeClient.forceReconnect(false, true);
+      } else if (reason === 'resume') {
         realtimeClient.verifyOrReconnectOnResume();
       } else {
-        realtimeClient.forceReconnect(true);
+        realtimeClient.forceReconnect(true, false);
       }
 
       void verifyApiReachability();

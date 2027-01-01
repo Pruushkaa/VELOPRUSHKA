@@ -7,6 +7,7 @@ const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
  * Supports text frames, ping/pong, close, fragmented frames, and JSON helper.
  */
 export function attachWebSocketServer(httpServer, { path = '/ws', onConnection }) {
+  const allowedPaths = new Set([path, '/api/ws']);
   httpServer.on('upgrade', (req, socket, head) => {
     let url;
     try {
@@ -16,7 +17,7 @@ export function attachWebSocketServer(httpServer, { path = '/ws', onConnection }
       return;
     }
 
-    if (url.pathname.replace(/\/+$/, '') !== path) {
+    if (!allowedPaths.has(url.pathname.replace(/\/+$/, ''))) {
       socket.destroy();
       return;
     }

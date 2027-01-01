@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { DesignTheme } from '../types';
 
 export const NETWORK_CONFIG_STORAGE_KEY = 'veloprushka_network_config_v2';
@@ -137,6 +138,23 @@ function isLocalhostOrWebViewOrigin(url: string): boolean {
   }
 }
 
+function sanitizeApiUrlForPlatform(candidate: string, fallback: string): string {
+  const normalized = normalizeHttpUrl(candidate, fallback);
+  // On native Android/iOS WebView, "https://localhost" is Capacitor's internal static asset host,
+  // never a real backend server. Automatically heal any legacy localhost URL to fallback.
+  if (Capacitor.isNativePlatform() && isLocalhostOrWebViewOrigin(normalized)) {
+    try {
+      const parsed = new URL(normalized);
+      if (parsed.hostname.toLowerCase() !== '10.0.2.2') {
+        return fallback;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  return normalized;
+}
+
 function sanitizePublicUrl(candidate: string | undefined, fallback: string): string {
   if (!candidate || !candidate.trim()) return fallback;
   const normalized = normalizeHttpUrl(candidate, fallback);
@@ -189,7 +207,9 @@ function readEnvDarkTileUrls(): string[] {
 
 export function getEnvDefaults() {
   const envApiRaw = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
-  const apiUrl = envApiRaw ? normalizeHttpUrl(envApiRaw, SAFE_DEFAULT_API_URL) : SAFE_DEFAULT_API_URL;
+  const apiUrl = envApiRaw
+    ? sanitizeApiUrlForPlatform(envApiRaw, SAFE_DEFAULT_API_URL)
+    : SAFE_DEFAULT_API_URL;
 
   const publicFallback = isLocalhostOrWebViewOrigin(apiUrl) ? SAFE_DEFAULT_PUBLIC_URL : apiUrl;
   const envPublicRaw = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim();
@@ -312,7 +332,7 @@ export function getNetworkConfig(): NetworkConfigSnapshot {
   const overrides = readStoredOverrides();
 
   const apiUrl = overrides.apiUrl
-    ? normalizeHttpUrl(overrides.apiUrl, defaults.API_URL)
+    ? sanitizeApiUrlForPlatform(overrides.apiUrl, defaults.API_URL)
     : defaults.API_URL;
 
   const publicFallback = !isLocalhostOrWebViewOrigin(apiUrl) ? apiUrl : defaults.PUBLIC_URL;
@@ -320,13 +340,17 @@ export function getNetworkConfig(): NetworkConfigSnapshot {
     ? sanitizePublicUrl(overrides.publicUrl, publicFallback)
     : sanitizePublicUrl(defaults.PUBLIC_URL, publicFallback);
 
-  // If user explicitly set wsUrl, honor it; otherwise if user overrode apiUrl, derive WS from custom apiUrl;
-  // otherwise use VITE_WS_URL / derived default.
-  const wsUrl = overrides.wsUrl
+  // If user explicitly set wsUrl, honor it (unless it points to localhost on native);
+  // otherwise if user overrode apiUrl, derive WS from custom apiUrl; otherwise use VITE_WS_URL / derived default.
+  const rawWsUrl = overrides.wsUrl
     ? normalizeWsUrl(overrides.wsUrl, apiUrl)
     : overrides.apiUrl
     ? deriveWsUrlFromHttp(apiUrl)
     : defaults.WS_URL;
+  const wsUrl =
+    Capacitor.isNativePlatform() && isLocalhostOrWebViewOrigin(rawWsUrl.replace(/^ws/i, 'http'))
+      ? deriveWsUrlFromHttp(apiUrl)
+      : rawWsUrl;
 
   const tilesUrls =
     overrides.tilesUrls && overrides.tilesUrls.length > 0
@@ -449,7 +473,7 @@ export function clearCustomApiUrl(): string {
 export function resolveWsEndpoint(serverUrl?: string): string {
   const cfg = getNetworkConfig();
   if (!serverUrl) return cfg.WS_URL;
-  const normalizedServer = normalizeHttpUrl(serverUrl, cfg.API_URL);
+  const normalizedServer = sanitizeApiUrlForPlatform(serverUrl, cfg.API_URL);
   if (normalizedServer === cfg.API_URL) {
     return cfg.WS_URL;
   }

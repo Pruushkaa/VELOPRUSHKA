@@ -37,6 +37,9 @@ export interface NetworkErrorOptions {
   isOffline?: boolean;
   isRetryable?: boolean;
   serverCode?: string;
+  url?: string;
+  method?: string;
+  rawDetail?: string;
   cause?: unknown;
 }
 
@@ -46,6 +49,9 @@ export class NetworkError extends Error {
   readonly isOffline: boolean;
   readonly isRetryable: boolean;
   readonly serverCode?: string;
+  readonly url?: string;
+  readonly method?: string;
+  readonly rawDetail?: string;
 
   constructor(options: NetworkErrorOptions) {
     super(options.message);
@@ -55,6 +61,9 @@ export class NetworkError extends Error {
     this.isOffline = Boolean(options.isOffline);
     this.isRetryable = Boolean(options.isRetryable);
     this.serverCode = options.serverCode;
+    this.url = options.url;
+    this.method = options.method;
+    this.rawDetail = options.rawDetail;
     if (options.cause !== undefined) {
       this.cause = options.cause;
     }
@@ -67,9 +76,29 @@ export function isNetworkError(err: unknown): err is NetworkError {
 
 export function normalizeNetworkError(
   err: unknown,
-  fallbackMessage = 'Нет связи с сервером. Проверьте интернет или настройки VPN.'
+  fallbackMessage = 'Нет связи с сервером. Проверьте интернет или настройки VPN.',
+  context?: { url?: string; method?: string }
 ): NetworkError {
-  if (err instanceof NetworkError) return err;
+  if (err instanceof NetworkError) {
+    if ((context?.url && !err.url) || (context?.method && !err.method)) {
+      return new NetworkError({
+        code: err.code,
+        message: err.message,
+        status: err.status,
+        isOffline: err.isOffline,
+        isRetryable: err.isRetryable,
+        serverCode: err.serverCode,
+        url: err.url ?? context?.url,
+        method: err.method ?? context?.method,
+        rawDetail: err.rawDetail,
+        cause: err.cause,
+      });
+    }
+    return err;
+  }
+
+  const rawDetail =
+    err instanceof Error ? `${err.name}: ${err.message}` : err !== undefined ? String(err) : undefined;
 
   if (err instanceof DOMException && err.name === 'AbortError') {
     return new NetworkError({
@@ -78,6 +107,9 @@ export function normalizeNetworkError(
       status: null,
       isOffline: false,
       isRetryable: false,
+      url: context?.url,
+      method: context?.method,
+      rawDetail,
       cause: err,
     });
   }
@@ -90,6 +122,9 @@ export function normalizeNetworkError(
       status: null,
       isOffline: true,
       isRetryable: true,
+      url: context?.url,
+      method: context?.method,
+      rawDetail: rawDetail || 'navigator.onLine === false',
       cause: err,
     });
   }
@@ -101,6 +136,9 @@ export function normalizeNetworkError(
       status: null,
       isOffline: true,
       isRetryable: true,
+      url: context?.url,
+      method: context?.method,
+      rawDetail,
       cause: err,
     });
   }
@@ -112,6 +150,9 @@ export function normalizeNetworkError(
       status: null,
       isOffline: false,
       isRetryable: false,
+      url: context?.url,
+      method: context?.method,
+      rawDetail,
       cause: err,
     });
   }
@@ -122,12 +163,16 @@ export function normalizeNetworkError(
     status: null,
     isOffline: true,
     isRetryable: false,
+    url: context?.url,
+    method: context?.method,
+    rawDetail,
   });
 }
 
 export function buildHttpStatusError(
   status: number,
-  bodyData?: { error?: unknown; code?: unknown } | null
+  bodyData?: { error?: unknown; code?: unknown } | null,
+  context?: { url?: string; method?: string; rawText?: string }
 ): NetworkError {
   const serverMessage =
     bodyData && typeof bodyData.error === 'string' && bodyData.error.trim()
@@ -135,6 +180,15 @@ export function buildHttpStatusError(
       : null;
   const serverCode =
     bodyData && typeof bodyData.code === 'string' ? bodyData.code : undefined;
+  const rawDetail =
+    serverMessage ||
+    (context?.rawText ? context.rawText.slice(0, 180) : undefined) ||
+    `HTTP ${status}`;
+  const meta = {
+    url: context?.url,
+    method: context?.method,
+    rawDetail,
+  };
 
   if (status === 401) {
     return new NetworkError({
@@ -144,6 +198,7 @@ export function buildHttpStatusError(
       isOffline: false,
       isRetryable: false,
       message: serverMessage || 'Сессия истекла. Выполните вход снова.',
+      ...meta,
     });
   }
   if (status === 403) {
@@ -154,6 +209,7 @@ export function buildHttpStatusError(
       isOffline: false,
       isRetryable: false,
       message: serverMessage || 'Недостаточно прав для выполнения действия.',
+      ...meta,
     });
   }
   if (status === 404) {
@@ -163,7 +219,8 @@ export function buildHttpStatusError(
       serverCode,
       isOffline: false,
       isRetryable: false,
-      message: serverMessage || 'Запрашиваемый ресурс не найден (404).',
+      message: serverMessage || 'Запрашиваемый эндпоинт или ресурс не найден (404).',
+      ...meta,
     });
   }
   if (status === 409) {
@@ -174,6 +231,7 @@ export function buildHttpStatusError(
       isOffline: false,
       isRetryable: false,
       message: serverMessage || 'Конфликт данных на сервере (409).',
+      ...meta,
     });
   }
   if (status === 413) {
@@ -183,7 +241,8 @@ export function buildHttpStatusError(
       serverCode,
       isOffline: false,
       isRetryable: false,
-      message: serverMessage || 'Файл или запрос превышает допустимый размер.',
+      message: serverMessage || 'Файл или запрос превышает допустимый размер (413).',
+      ...meta,
     });
   }
   if (status === 429) {
@@ -193,7 +252,8 @@ export function buildHttpStatusError(
       serverCode,
       isOffline: false,
       isRetryable: false,
-      message: serverMessage || 'Слишком много запросов. Подождите немного и повторите.',
+      message: serverMessage || 'Слишком много запросов (429). Подождите немного.',
+      ...meta,
     });
   }
   if (status >= 400 && status < 500) {
@@ -204,6 +264,7 @@ export function buildHttpStatusError(
       isOffline: false,
       isRetryable: false,
       message: serverMessage || `Некорректный запрос (${status}).`,
+      ...meta,
     });
   }
   if (RETRYABLE_HTTP_STATUSES.has(status)) {
@@ -216,6 +277,7 @@ export function buildHttpStatusError(
       message:
         serverMessage ||
         `Сервер или прокси временно недоступен (${status}). Проверьте VPN или повторите позже.`,
+      ...meta,
     });
   }
   return new NetworkError({
@@ -225,6 +287,7 @@ export function buildHttpStatusError(
     isOffline: false,
     isRetryable: false,
     message: serverMessage || `Внутренняя ошибка сервера (${status}).`,
+    ...meta,
   });
 }
 
@@ -556,10 +619,10 @@ function prepareBodyAndHeaders(
   if (options.accessToken) {
     headers.Authorization = `Bearer ${options.accessToken}`;
   }
-  if (options.clientId) {
-    headers['X-Client-Id'] = options.clientId;
-    headers['X-Idempotency-Key'] = options.clientId;
-  }
+  // IMPORTANT: Do NOT attach non-standard headers (like X-Client-Id / X-Idempotency-Key) here!
+  // Cross-origin requests from Android WebView (Origin: https://localhost) fail CORS preflight
+  // against servers/proxies whose Access-Control-Allow-Headers only whitelist Content-Type & Authorization.
+  // Idempotency clientId is passed inside the JSON request body instead.
 
   const rawBody = options.body;
   if (rawBody === undefined || rawBody === null) {
@@ -691,11 +754,14 @@ class ApiClient {
             status: null,
             isOffline: true,
             isRetryable: true,
+            url,
+            method,
+            rawDetail: `AbortController timeout (${timeoutMs} ms)`,
             message: `Сервер не отвечает (таймаут ${sec} сек). Проверьте интернет или переключите узел VPN.`,
             cause: rawErr,
           });
         } else {
-          lastError = normalizeNetworkError(rawErr);
+          lastError = normalizeNetworkError(rawErr, undefined, { url, method });
         }
 
         if (lastError.isRetryable && attempt < maxRetries) {
@@ -720,6 +786,8 @@ class ApiClient {
         status: null,
         isOffline: true,
         isRetryable: true,
+        url,
+        method,
         message: 'Нет связи с сервером. Проверьте подключение к интернету или VPN.',
       })
     );
@@ -732,7 +800,16 @@ class ApiClient {
   async requestWithStatus<T>(
     urlOrPath: string | URL,
     options: ApiRequestOptions = {}
-  ): Promise<{ ok: boolean; status: number; data: T & { error?: string; code?: string } }> {
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    url: string;
+    method: string;
+    rawText: string;
+    data: T & { error?: string; code?: string };
+  }> {
+    const url = resolveTargetUrl(urlOrPath, options.baseUrl);
+    const method = (options.method || 'GET').toUpperCase();
     const res = await this.raw(urlOrPath, options);
     const text = await res.text();
     let json: Record<string, unknown> = {};
@@ -746,7 +823,10 @@ class ApiClient {
             status: res.status,
             isOffline: false,
             isRetryable: false,
-            message: 'Получен некорректный ответ от сервера (ожидался JSON).',
+            url,
+            method,
+            rawDetail: `Non-JSON response (${res.status}): ${text.slice(0, 120)}`,
+            message: 'Получен некорректный ответ от сервера (ожидался JSON). Проверьте адрес сервера.',
           });
         }
       }
@@ -754,6 +834,9 @@ class ApiClient {
     return {
       ok: res.ok,
       status: res.status,
+      url,
+      method,
+      rawText: text,
       data: json as T & { error?: string; code?: string },
     };
   }
@@ -762,9 +845,12 @@ class ApiClient {
    * Executes an HTTP request, parses JSON, and throws a normalized NetworkError on any non-2xx status.
    */
   async request<T>(urlOrPath: string | URL, options: ApiRequestOptions = {}): Promise<T> {
-    const { ok, status, data } = await this.requestWithStatus<T>(urlOrPath, options);
+    const { ok, status, url, method, rawText, data } = await this.requestWithStatus<T>(
+      urlOrPath,
+      options
+    );
     if (!ok) {
-      throw buildHttpStatusError(status, data);
+      throw buildHttpStatusError(status, data, { url, method, rawText });
     }
     return data;
   }

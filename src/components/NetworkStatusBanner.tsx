@@ -1,41 +1,49 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, CloudUpload, RefreshCw, WifiOff } from 'lucide-react';
+import { CloudUpload, RefreshCw, WifiOff } from 'lucide-react';
 import { springSmooth } from '../lib/motion';
-import { realtimeClient, syncQueue, useNetworkUiState } from '../network';
+import {
+  apiClient,
+  getNetworkConfig,
+  realtimeClient,
+  reportTransportSuccess,
+  syncQueue,
+  useNetworkUiState,
+} from '../network';
 
 interface NetworkStatusBannerProps {
   onRetry?: () => void;
 }
 
 export function NetworkStatusBanner({ onRetry }: NetworkStatusBannerProps) {
-  const { isOffline, isReconnecting, queue } = useNetworkUiState();
+  const { isOffline, isReconnecting, hasPendingSync, queue } = useNetworkUiState();
 
-  const hasQueueItems = queue.totalCount > 0 || queue.isFlushing;
-  const visible = isOffline || isReconnecting || hasQueueItems;
-
-  const isErrorTone = isOffline || (queue.failedCount > 0 && queue.pendingCount === 0 && !queue.isFlushing);
+  const activeCount = queue.activeCount;
+  const visible = isOffline || isReconnecting || hasPendingSync;
   const isSpinning = !isOffline && (isReconnecting || queue.isFlushing);
 
   let label = '';
   if (isOffline) {
     label =
-      queue.totalCount > 0
-        ? `Офлайн · в очереди: ${queue.totalCount}`
+      activeCount > 0
+        ? `Офлайн · в очереди: ${activeCount}`
         : 'Нет связи · работаем из кеша';
+  } else if (queue.isFlushing) {
+    label = `Синхронизация данных (${Math.max(1, activeCount)})...`;
   } else if (isReconnecting) {
     label =
-      queue.totalCount > 0
-        ? `Переподключение · очередь: ${queue.totalCount}`
+      activeCount > 0
+        ? `Переподключение · очередь: ${activeCount}`
         : 'Переподключение к серверу...';
-  } else if (queue.isFlushing) {
-    label = `Синхронизация данных (${Math.max(1, queue.totalCount)})...`;
-  } else if (queue.failedCount > 0 && queue.pendingCount === 0) {
-    label = `Не отправлено: ${queue.failedCount}`;
   } else {
-    label = `Ожидает отправки: ${queue.totalCount}`;
+    label = `Ожидает отправки: ${activeCount}`;
   }
 
-  const handleAction = () => {
+  const handleAction = async () => {
+    const { API_URL } = getNetworkConfig();
+    const probe = await apiClient.probe(`${API_URL}/api/health`, { timeoutMs: 5_000 });
+    if (probe.ok) {
+      reportTransportSuccess();
+    }
     realtimeClient.forceReconnect();
     void syncQueue.flush({ manual: true });
     onRetry?.();
@@ -56,9 +64,9 @@ export function NetworkStatusBanner({ onRetry }: NetworkStatusBannerProps) {
           <div
             className="pointer-events-auto flex items-center justify-between gap-2.5 px-3.5 py-2 rounded-full border shadow-lg backdrop-blur-md text-[11px] font-semibold"
             style={{
-              backgroundColor: isErrorTone ? 'var(--vh-danger-soft)' : 'var(--vh-warn-soft)',
-              borderColor: isErrorTone ? 'var(--vh-danger)' : 'var(--vh-warn)',
-              color: isErrorTone ? 'var(--vh-danger)' : 'var(--vh-warn)',
+              backgroundColor: isOffline ? 'var(--vh-danger-soft)' : 'var(--vh-warn-soft)',
+              borderColor: isOffline ? 'var(--vh-danger)' : 'var(--vh-warn)',
+              color: isOffline ? 'var(--vh-danger)' : 'var(--vh-warn)',
             }}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -66,8 +74,6 @@ export function NetworkStatusBanner({ onRetry }: NetworkStatusBannerProps) {
                 <WifiOff className="w-3.5 h-3.5 shrink-0" />
               ) : isSpinning ? (
                 <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
-              ) : queue.failedCount > 0 ? (
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               ) : (
                 <CloudUpload className="w-3.5 h-3.5 shrink-0" />
               )}
@@ -77,14 +83,14 @@ export function NetworkStatusBanner({ onRetry }: NetworkStatusBannerProps) {
             {!queue.isFlushing && (
               <button
                 type="button"
-                onClick={handleAction}
+                onClick={() => void handleAction()}
                 className="shrink-0 px-2.5 py-0.5 rounded-full border text-[10px] font-bold active:scale-95 transition"
                 style={{
-                  borderColor: isErrorTone ? 'var(--vh-danger)' : 'var(--vh-warn)',
+                  borderColor: isOffline ? 'var(--vh-danger)' : 'var(--vh-warn)',
                   backgroundColor: 'var(--vh-surface)',
                 }}
               >
-                {hasQueueItems && !isOffline ? 'Отправить' : 'Повторить'}
+                {activeCount > 0 && !isOffline ? 'Отправить' : 'Повторить'}
               </button>
             )}
           </div>

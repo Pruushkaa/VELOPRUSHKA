@@ -39,9 +39,10 @@ function buildUnifiedState(
   queue: SyncQueueSnapshot
 ): UnifiedNetworkUiState {
   const isOffline = !transport.connected || transport.state === 'offline';
-  const isReconnecting =
-    !isOffline && (transport.state === 'reconnecting' || wsState === 'reconnecting');
-  const hasPendingSync = queue.totalCount > 0 || queue.isFlushing;
+  // Decouple global reconnecting banner from WebSocket state so backends/proxies without /ws
+  // never hang the UI in an endless "Переподключение..." banner when HTTP API works normally.
+  const isReconnecting = !isOffline && transport.state === 'reconnecting';
+  const hasPendingSync = queue.activeCount > 0 || queue.isFlushing;
   return {
     transport,
     wsState,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -8,6 +9,7 @@ import {
   Globe,
   Loader2,
   RotateCcw,
+  Trash2,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import {
   getTileMirrorStateSnapshot,
   parseUrlArray,
   realtimeClient,
+  reportTransportSuccess,
   resetNetworkOverrides,
   resetTileMirrors,
   syncQueue,
@@ -32,7 +35,6 @@ import {
 interface CheckRow {
   key: 'api' | 'maps' | 'weather';
   label: string;
-  detail?: string;
   result: EndpointProbeResult | null;
 }
 
@@ -45,7 +47,7 @@ const WS_STATE_LABELS: Record<RealtimeConnectionState, string> = {
   connected: 'WS: подключён',
   connecting: 'WS: подключение...',
   reconnecting: 'WS: реконнект...',
-  disconnected: 'WS: отключён',
+  disconnected: 'WS: выкл',
 };
 
 export function NetworkDiagnosticsSection({
@@ -87,7 +89,7 @@ export function NetworkDiagnosticsSection({
 
   const showTempNotice = (setter: (v: string | null) => void, msg: string) => {
     setter(msg);
-    window.setTimeout(() => setter(null), 3200);
+    window.setTimeout(() => setter(null), 3500);
   };
 
   const handleRunCheck = async () => {
@@ -106,6 +108,10 @@ export function NetworkDiagnosticsSection({
         apiClient.probe(weatherProbeUrl, { timeoutMs: 6_000 }),
       ]);
 
+      if (apiRes.ok) {
+        reportTransportSuccess();
+      }
+
       setRows([
         { key: 'api', label: 'API соцсети', result: apiRes },
         {
@@ -122,6 +128,11 @@ export function NetworkDiagnosticsSection({
 
   const handleSyncNow = async () => {
     if (queue.isFlushing) return;
+    const { API_URL } = getNetworkConfig();
+    const health = await apiClient.probe(`${API_URL}/api/health`, { timeoutMs: 5_000 });
+    if (health.ok) {
+      reportTransportSuccess();
+    }
     realtimeClient.forceReconnect();
     await syncQueue.flush({ manual: true });
     const after = syncQueue.getStatus();
@@ -132,6 +143,11 @@ export function NetworkDiagnosticsSection({
     } else if (after.lastError) {
       showTempNotice(setSyncNotice, after.lastError);
     }
+  };
+
+  const handleClearQueue = async () => {
+    await syncQueue.clearQueue();
+    showTempNotice(setSyncNotice, 'Очередь синхронизации очищена.');
   };
 
   const handleSaveProxy = () => {
@@ -149,7 +165,7 @@ export function NetworkDiagnosticsSection({
 
     setApiUrlInput(nextCfg.API_URL);
     resetTileMirrors();
-    realtimeClient.forceReconnect();
+    realtimeClient.forceReconnect(false, true);
     void syncQueue.flush();
     onServerUrlChanged?.(nextCfg.API_URL);
     showTempNotice(setSavedNotice, `Конфигурация сохранена (${nextCfg.API_URL})`);
@@ -164,10 +180,19 @@ export function NetworkDiagnosticsSection({
     setUpdatesUrlInput('');
     setTilesUrlsInput('');
     resetTileMirrors();
-    realtimeClient.forceReconnect();
+    realtimeClient.forceReconnect(false, true);
     onServerUrlChanged?.(resetCfg.API_URL);
     showTempNotice(setSavedNotice, 'Восстановлены адреса по умолчанию');
   };
+
+  const errDetail = queue.lastErrorDetail;
+  const wsBadgeText = !transport.connected
+    ? 'Офлайн'
+    : !isSignedIn
+    ? `Онлайн (${transport.connectionType})`
+    : realtimeClient.isFallbackHttpMode()
+    ? 'HTTP-режим'
+    : WS_STATE_LABELS[wsState];
 
   return (
     <div className="vh-surface-alt rounded-2xl p-4 space-y-3">
@@ -183,25 +208,19 @@ export function NetworkDiagnosticsSection({
         <span
           className="text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums"
           style={{
-            backgroundColor:
-              !transport.connected
-                ? 'var(--vh-danger-soft)'
-                : wsState === 'connected'
-                ? 'var(--vh-ok-soft)'
-                : 'var(--vh-surface)',
-            color:
-              !transport.connected
-                ? 'var(--vh-danger)'
-                : wsState === 'connected'
-                ? 'var(--vh-ok)'
-                : 'var(--vh-text-muted)',
+            backgroundColor: !transport.connected
+              ? 'var(--vh-danger-soft)'
+              : wsState === 'connected' || realtimeClient.isFallbackHttpMode()
+              ? 'var(--vh-ok-soft)'
+              : 'var(--vh-surface)',
+            color: !transport.connected
+              ? 'var(--vh-danger)'
+              : wsState === 'connected' || realtimeClient.isFallbackHttpMode()
+              ? 'var(--vh-ok)'
+              : 'var(--vh-text-muted)',
           }}
         >
-          {!transport.connected
-            ? 'Офлайн'
-            : isSignedIn
-            ? WS_STATE_LABELS[wsState]
-            : `Онлайн (${transport.connectionType})`}
+          {wsBadgeText}
         </span>
       </div>
 
@@ -271,11 +290,8 @@ export function NetworkDiagnosticsSection({
         {checking ? 'Проверяем связь...' : 'Проверить связь'}
       </button>
 
-      {/* Offline Sync Queue Counter + Sync Now */}
-      <div
-        className="pt-2.5 border-t space-y-2"
-        style={{ borderColor: 'var(--vh-border)' }}
-      >
+      {/* Offline Sync Queue Counter + Sync Now + Clear Queue + Last Error Details */}
+      <div className="pt-2.5 border-t space-y-2" style={{ borderColor: 'var(--vh-border)' }}>
         <div
           className="flex items-center justify-between px-3 py-2 rounded-xl border text-xs"
           style={{
@@ -286,6 +302,11 @@ export function NetworkDiagnosticsSection({
           <span className="flex items-center gap-2 font-medium" style={{ color: 'var(--vh-text)' }}>
             <CloudUpload className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--vh-accent)' }} />
             Очередь синхронизации
+            {queue.failedCount > 0 && (
+              <span className="text-[10px] font-bold" style={{ color: 'var(--vh-danger)' }}>
+                (ошибок: {queue.failedCount})
+              </span>
+            )}
           </span>
           <span
             className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-full"
@@ -299,27 +320,83 @@ export function NetworkDiagnosticsSection({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleSyncNow()}
-          disabled={queue.isFlushing}
-          className="w-full h-10 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-60 border"
-          style={{
-            backgroundColor:
-              queue.totalCount > 0 ? 'var(--vh-accent)' : 'var(--vh-surface)',
-            borderColor:
-              queue.totalCount > 0 ? 'var(--vh-accent)' : 'var(--vh-border)',
-            color:
-              queue.totalCount > 0 ? 'var(--vh-accent-fg)' : 'var(--vh-text)',
-          }}
-        >
-          {queue.isFlushing ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <CloudUpload className="w-3.5 h-3.5" />
-          )}
-          {queue.isFlushing ? 'Синхронизируем...' : 'Синхронизировать сейчас'}
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSyncNow()}
+            disabled={queue.isFlushing}
+            className="flex-1 h-10 px-3 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition disabled:opacity-60 border"
+            style={{
+              backgroundColor:
+                queue.totalCount > 0 ? 'var(--vh-accent)' : 'var(--vh-surface)',
+              borderColor:
+                queue.totalCount > 0 ? 'var(--vh-accent)' : 'var(--vh-border)',
+              color:
+                queue.totalCount > 0 ? 'var(--vh-accent-fg)' : 'var(--vh-text)',
+            }}
+          >
+            {queue.isFlushing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="truncate">
+              {queue.isFlushing ? 'Синхронизируем...' : 'Синхронизировать сейчас'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleClearQueue()}
+            disabled={queue.isFlushing || (queue.totalCount === 0 && !errDetail)}
+            title="Очистить локальную очередь синхронизации"
+            className="h-10 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-1 active:scale-[0.98] transition disabled:opacity-40 shrink-0"
+            style={{
+              backgroundColor: 'var(--vh-surface)',
+              borderColor: 'var(--vh-border)',
+              color: 'var(--vh-danger)',
+            }}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Очистить очередь</span>
+          </button>
+        </div>
+
+        {errDetail && (
+          <div
+            className="rounded-xl p-2.5 border text-[11px] space-y-1 break-all"
+            style={{
+              backgroundColor: 'var(--vh-danger-soft)',
+              borderColor: 'var(--vh-danger)',
+              color: 'var(--vh-danger)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 font-bold">
+              <span className="flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                Последняя ошибка ({errDetail.action})
+              </span>
+              <span className="tabular-nums text-[10px] opacity-80">
+                {new Date(errDetail.at).toLocaleTimeString('ru-RU')}
+              </span>
+            </div>
+            <p className="font-mono text-[10px] leading-snug">
+              <strong>URL:</strong> {errDetail.method} {errDetail.url}
+            </p>
+            <p className="font-mono text-[10px] leading-snug">
+              <strong>HTTP-статус:</strong>{' '}
+              {errDetail.status !== null
+                ? `${errDetail.status} (${errDetail.code})`
+                : `нет ответа (${errDetail.code})`}
+            </p>
+            <p className="text-[11px] leading-snug">
+              <strong>Исключение:</strong> {errDetail.message}
+              {errDetail.rawDetail && errDetail.rawDetail !== errDetail.message
+                ? ` [${errDetail.rawDetail}]`
+                : ''}
+            </p>
+          </div>
+        )}
 
         {syncNotice && (
           <p className="text-[11px] font-medium" style={{ color: 'var(--vh-text-muted)' }}>
@@ -373,14 +450,21 @@ export function NetworkDiagnosticsSection({
           className="flex items-center gap-1 text-[11px] font-semibold py-0.5"
           style={{ color: 'var(--vh-text-muted)' }}
         >
-          {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          {showAdvanced ? (
+            <ChevronUp className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5" />
+          )}
           Зеркала карт, погоды и обновлений
         </button>
 
         {showAdvanced && (
           <div className="space-y-2 pt-1">
             <div>
-              <label className="block text-[10px] font-semibold mb-1" style={{ color: 'var(--vh-text-muted)' }}>
+              <label
+                className="block text-[10px] font-semibold mb-1"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
                 Публичный домен инвайтов (PUBLIC_URL)
               </label>
               <input
@@ -399,7 +483,10 @@ export function NetworkDiagnosticsSection({
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold mb-1" style={{ color: 'var(--vh-text-muted)' }}>
+              <label
+                className="block text-[10px] font-semibold mb-1"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
                 WebSocket / Realtime (WS_URL)
               </label>
               <input
@@ -418,7 +505,10 @@ export function NetworkDiagnosticsSection({
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold mb-1" style={{ color: 'var(--vh-text-muted)' }}>
+              <label
+                className="block text-[10px] font-semibold mb-1"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
                 Прокси погоды (WEATHER_URL)
               </label>
               <input
@@ -437,7 +527,10 @@ export function NetworkDiagnosticsSection({
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold mb-1" style={{ color: 'var(--vh-text-muted)' }}>
+              <label
+                className="block text-[10px] font-semibold mb-1"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
                 Прокси обновлений APK (UPDATES_URL)
               </label>
               <input
@@ -456,7 +549,10 @@ export function NetworkDiagnosticsSection({
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold mb-1" style={{ color: 'var(--vh-text-muted)' }}>
+              <label
+                className="block text-[10px] font-semibold mb-1"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
                 Зеркала тайлов карт через запятую (TILES_URLS)
               </label>
               <input

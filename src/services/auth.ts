@@ -64,6 +64,10 @@ function parseSession(raw: string | null): AuthSession | null {
     if (!parsed?.accessToken || !parsed?.refreshToken || !parsed?.user?.id || !parsed?.serverUrl) {
       return null;
     }
+    const cleanUrl = normalizeServerUrl(parsed.serverUrl);
+    if (cleanUrl !== parsed.serverUrl) {
+      return { ...parsed, serverUrl: cleanUrl };
+    }
     return parsed;
   } catch {
     return null;
@@ -116,7 +120,14 @@ export async function rawRequest<T>(
   options: ApiRequestOptions = {},
   accessToken?: string,
   retries?: number
-): Promise<{ ok: boolean; status: number; data: T & { error?: string; code?: string } }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  url: string;
+  method: string;
+  rawText: string;
+  data: T & { error?: string; code?: string };
+}> {
   const base = normalizeServerUrl(serverUrl);
   return apiClient.requestWithStatus<T>(path, {
     ...options,
@@ -169,7 +180,7 @@ export async function refreshSession(session: AuthSession): Promise<AuthSession>
     : normalizeServerUrl(session.serverUrl);
 
   const promise = (async () => {
-    const { ok, status, data } = await rawRequest<TokenResponse>(
+    const { ok, status, url, method, rawText, data } = await rawRequest<TokenResponse>(
       targetServerUrl,
       '/api/auth/refresh',
       {
@@ -183,7 +194,7 @@ export async function refreshSession(session: AuthSession): Promise<AuthSession>
       if (status === 401 || status === 403) {
         saveAuthSession(null);
       }
-      throw buildHttpStatusError(status, data);
+      throw buildHttpStatusError(status, data, { url, method, rawText });
     }
     const updated: AuthSession = {
       serverUrl: targetServerUrl,
@@ -226,7 +237,11 @@ export async function authedRequest<T>(
     res = await rawRequest<T>(active.serverUrl, path, options, active.accessToken);
   }
   if (!res.ok) {
-    throw buildHttpStatusError(res.status, res.data);
+    throw buildHttpStatusError(res.status, res.data, {
+      url: res.url,
+      method: res.method,
+      rawText: res.rawText,
+    });
   }
   return { data: res.data, session: active };
 }

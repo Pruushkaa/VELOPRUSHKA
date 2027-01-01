@@ -26,25 +26,41 @@ import {
   getTransportStatus,
   invalidateSwrCache,
   normalizeNetworkError,
+  reportTransportSuccess,
   type ApiRequestOptions,
+  type NetworkError,
 } from './http';
 
 const LEGACY_RIDES_KEY = 'veloprushka_offline_rides_v1';
 const LEGACY_POSTS_KEY = 'veloprushka_offline_posts_v1';
 const LEGACY_MESSAGES_KEY = 'veloprushka_offline_messages_v1';
+const LAST_SYNC_ERROR_KEY = 'veloprushka_sync_last_error_v1';
 
 const BASE_QUEUE_BACKOFF_MS = 1_500;
 const MAX_QUEUE_BACKOFF_MS = 60_000;
-const MAX_PERMANENT_ATTEMPTS = 3;
+const MAX_CLIENT_ERROR_ATTEMPTS = 3;
+
+export interface SyncErrorDetail {
+  url: string;
+  method: string;
+  status: number | null;
+  code: string;
+  message: string;
+  rawDetail?: string;
+  action: string;
+  at: string;
+}
 
 export interface SyncQueueSnapshot {
   pendingCount: number;
   syncingCount: number;
   failedCount: number;
+  activeCount: number;
   totalCount: number;
   isFlushing: boolean;
   lastSyncedAt: number | null;
   lastError: string | null;
+  lastErrorDetail: SyncErrorDetail | null;
 }
 
 export type SyncDomainEvent =
@@ -134,6 +150,49 @@ export function applyLocalProfilePatch(
   };
 }
 
+function loadStoredErrorDetail(): SyncErrorDetail | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LAST_SYNC_ERROR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SyncErrorDetail;
+    return parsed && typeof parsed.message === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredErrorDetail(detail: SyncErrorDetail | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!detail) {
+      localStorage.removeItem(LAST_SYNC_ERROR_KEY);
+    } else {
+      localStorage.setItem(LAST_SYNC_ERROR_KEY, JSON.stringify(detail));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getActionEndpointHint(task: SyncQueueRecord, serverUrl?: string): { method: string; url: string } {
+  const base = (serverUrl || '').replace(/\/+$/, '');
+  switch (task.action) {
+    case 'ride:sync':
+      return { method: 'PUT', url: `${base}/api/sync` };
+    case 'post:create':
+      return { method: 'POST', url: `${base}/api/posts` };
+    case 'chat:send': {
+      const convId = (task.payload as SyncChatPayload).conversationId;
+      return { method: 'POST', url: `${base}/api/chats/${encodeURIComponent(convId)}/messages` };
+    }
+    case 'profile:update':
+      return { method: 'PUT', url: `${base}/api/profile/me` };
+    case 'profile:avatar':
+      return { method: 'POST', url: `${base}/api/profile/avatar` };
+  }
+}
+
 class OfflineSyncQueue {
   private adapter: SyncWorkerAdapter | null = null;
   private statusListeners = new Set<QueueStatusListener>();
@@ -148,10 +207,12 @@ class OfflineSyncQueue {
     pendingCount: 0,
     syncingCount: 0,
     failedCount: 0,
+    activeCount: 0,
     totalCount: 0,
     isFlushing: false,
     lastSyncedAt: null,
-    lastError: null,
+    lastError: loadStoredErrorDetail()?.message ?? null,
+    lastErrorDetail: loadStoredErrorDetail(),
   };
 
   configure(adapter: SyncWorkerAdapter): void {
@@ -226,15 +287,12 @@ class OfflineSyncQueue {
         }
       }
 
-      if (all.length === 0) {
-        latestErr = null;
-      }
-
       this.snapshot = {
         ...this.snapshot,
         pendingCount,
         syncingCount,
         failedCount,
+        activeCount: pendingCount + syncingCount,
         totalCount: pendingCount + syncingCount + failedCount,
         lastError: latestErr,
       };
@@ -702,9 +760,105 @@ class OfflineSyncQueue {
     }
   }
 
-  // ==========================================================================
-  // Background Queue Worker (Single-Flight Mutex + Strict Per-Entity FIFO)
-  // ==========================================================================
+  /**
+   * Completely clears all pending/failed sync tasks and local optimistic drafts,
+   * unblocking the queue and resetting diagnostic error banners.
+   */
+  async clearQueue(): Promise<void> {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.reflushRequested = false;
+
+    try {
+      await networkDb.transaction(
+        'rw',
+        [
+          networkDb.syncQueue,
+          networkDb.localPosts,
+          networkDb.localMessages,
+          networkDb.localProfilePatch,
+        ],
+        async () => {
+          await Promise.all([
+            networkDb.syncQueue.clear(),
+            networkDb.localPosts.clear(),
+            networkDb.localMessages.clear(),
+            networkDb.localProfilePatch.clear(),
+          ]);
+        }
+      );
+    } catch {
+      // ignore IndexedDB errors
+    }
+
+    saveStoredErrorDetail(null);
+    this.snapshot = {
+      ...this.snapshot,
+      pendingCount: 0,
+      syncingCount: 0,
+      failedCount: 0,
+      activeCount: 0,
+      totalCount: 0,
+      lastError: null,
+      lastErrorDetail: null,
+    };
+
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      reportTransportSuccess();
+    }
+
+    this.emitStatus();
+  }
+
+  private recordTaskErrorDetail(
+    task: SyncQueueRecord,
+    netErr: NetworkError,
+    serverUrl?: string
+  ): SyncErrorDetail {
+    const fallback = getActionEndpointHint(task, serverUrl);
+    const detail: SyncErrorDetail = {
+      url: netErr.url || fallback.url,
+      method: netErr.method || fallback.method,
+      status: netErr.status,
+      code: netErr.code,
+      message: netErr.message,
+      rawDetail: netErr.rawDetail,
+      action: task.action,
+      at: new Date().toISOString(),
+    };
+    saveStoredErrorDetail(detail);
+    this.snapshot = {
+      ...this.snapshot,
+      lastError: detail.message,
+      lastErrorDetail: detail,
+    };
+    return detail;
+  }
+
+  private async evictBrokenTask(task: SyncQueueRecord, userId: string): Promise<void> {
+    try {
+      if (task.seq !== undefined) {
+        await networkDb.syncQueue.delete(task.seq);
+      }
+      if (task.action === 'post:create') {
+        await networkDb.localPosts.update(task.clientId, { status: 'failed' });
+      } else if (task.action === 'chat:send') {
+        await networkDb.localMessages.update(task.clientId, { status: 'failed' });
+      } else if (task.action === 'profile:update' || task.action === 'profile:avatar') {
+        const remaining = await networkDb.syncQueue
+          .where('entityKey')
+          .equals('profile:me')
+          .count();
+        if (remaining === 0) {
+          await networkDb.localProfilePatch.delete(userId);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   /**
    * Flushes queued mutations to the server.
@@ -796,52 +950,52 @@ class OfflineSyncQueue {
         try {
           session = await this.executeSingleTask(task, session);
           await this.completeTaskSuccess(task, session.user.id);
+          saveStoredErrorDetail(null);
           this.snapshot = {
             ...this.snapshot,
             lastSyncedAt: Date.now(),
             lastError: null,
+            lastErrorDetail: null,
           };
         } catch (rawErr) {
           const netErr = normalizeNetworkError(rawErr);
+          this.recordTaskErrorDetail(task, netErr, session?.serverUrl);
           blockedEntityKeys.add(task.entityKey);
-
-          // If auth session expired permanently (401 after refresh attempt), stop flushing until user logs back in
-          if (netErr.code === 'AUTH_ERROR') {
-            await this.markTaskStatus(task, 'pending', {
-              lastError: netErr.message,
-              nextRetryAt: 0,
-            });
-            break;
-          }
-
-          const isPermanentValidation =
-            !netErr.isOffline &&
-            !netErr.isRetryable &&
-            netErr.status !== null &&
-            netErr.status >= 400 &&
-            netErr.status < 500 &&
-            netErr.status !== 408 &&
-            netErr.status !== 429;
 
           const nextAttempts = task.attempts + 1;
 
-          if (
-            isPermanentValidation &&
-            (netErr.status === 400 ||
-              netErr.status === 413 ||
-              nextAttempts >= MAX_PERMANENT_ATTEMPTS)
-          ) {
-            await this.markTaskStatus(task, 'failed', {
-              attempts: nextAttempts,
-              lastError: netErr.message,
-              nextRetryAt: 0,
-            });
+          // Client 4xx errors (except 408 Request Timeout & 429 Rate Limit) and PARSE_ERROR
+          // must NEVER retry infinitely in background: mark failed, and remove from queue after 3 attempts.
+          const isClient4xxOrParseError =
+            netErr.code === 'PARSE_ERROR' ||
+            (netErr.status !== null &&
+              netErr.status >= 400 &&
+              netErr.status < 500 &&
+              netErr.status !== 408 &&
+              netErr.status !== 429);
+
+          const isNonGateway500 =
+            netErr.status === 500 && nextAttempts >= MAX_CLIENT_ERROR_ATTEMPTS;
+
+          if (isClient4xxOrParseError || isNonGateway500) {
+            if (nextAttempts >= MAX_CLIENT_ERROR_ATTEMPTS) {
+              await this.evictBrokenTask(task, session.user.id);
+            } else {
+              await this.markTaskStatus(task, 'failed', {
+                attempts: nextAttempts,
+                lastError: netErr.message,
+                nextRetryAt: 0,
+              });
+            }
             this.emitEvent({
               type: 'task:failed',
               clientId: task.clientId,
               entityKey: task.entityKey,
               error: netErr.message,
             });
+            if (netErr.code === 'AUTH_ERROR') {
+              break;
+            }
           } else {
             const backoff =
               Math.min(

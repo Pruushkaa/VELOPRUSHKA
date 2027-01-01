@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-      HTTPS by default, trusting system CA certificates with no rigid SSL pinning
-      so system VPNs, proxy nodes, and unstable mobile networks keep working smoothly.
+      HTTPS by default, trusting both system and user-installed CA certificates
+      with zero rigid SSL pinning so system VPNs, HTTPS-filtering proxies, and
+      self-hosted NAS certificates work reliably inside Android WebView.
     -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
+            <certificates src="user" />
         </trust-anchors>
     </base-config>
 
