@@ -155,32 +155,74 @@ async function apiRequest<T>(
   return data;
 }
 
-async function refreshSession(session: AuthSession): Promise<AuthSession> {
-  const { ok, status, data } = await rawRequest<TokenResponse>(
-    session.serverUrl,
-    '/api/auth/refresh',
-    {
-      method: 'POST',
-      body: JSON.stringify({ refreshToken: session.refreshToken }),
-    }
-  );
-  if (!ok || !data.accessToken || !data.refreshToken) {
-    saveAuthSession(null);
-    const msg =
-      typeof data.error === 'string' && data.error
-        ? data.error
-        : `Сессия истекла (${status}). Выполните вход снова.`;
-    throw new Error(msg);
+let inFlightRefresh: { refreshToken: string; promise: Promise<AuthSession> } | null = null;
+
+function getFresherStoredSession(session: AuthSession): AuthSession {
+  const stored = loadAuthSession();
+  if (
+    stored &&
+    stored.user.id === session.user.id &&
+    stored.serverUrl === session.serverUrl &&
+    stored.accessToken !== session.accessToken
+  ) {
+    return stored;
   }
-  const updated: AuthSession = {
-    serverUrl: session.serverUrl,
-    accessToken: data.accessToken,
-    refreshToken: data.refreshToken,
-    remember: data.remember ?? session.remember,
-    user: data.user,
-  };
-  saveAuthSession(updated);
-  return updated;
+  return session;
+}
+
+async function refreshSession(session: AuthSession): Promise<AuthSession> {
+  const fresher = getFresherStoredSession(session);
+  if (fresher !== session) {
+    return fresher;
+  }
+
+  if (inFlightRefresh && inFlightRefresh.refreshToken === session.refreshToken) {
+    return inFlightRefresh.promise;
+  }
+
+  const refreshToken = session.refreshToken;
+  const promise = (async () => {
+    const { ok, status, data } = await rawRequest<TokenResponse>(
+      session.serverUrl,
+      '/api/auth/refresh',
+      {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken }),
+      },
+      undefined,
+      0
+    );
+    if (!ok || !data.accessToken || !data.refreshToken) {
+      // Only clear local session when the server rejects the refresh token itself.
+      // Keep it on transient errors like 429 (rate limit) or 5xx.
+      if (status === 401 || status === 403) {
+        saveAuthSession(null);
+      }
+      const msg =
+        typeof data.error === 'string' && data.error
+          ? data.error
+          : `Сессия истекла (${status}). Выполните вход снова.`;
+      throw new Error(msg);
+    }
+    const updated: AuthSession = {
+      serverUrl: session.serverUrl,
+      accessToken: data.accessToken,
+      refreshToken: data.refreshToken,
+      remember: data.remember ?? session.remember,
+      user: data.user,
+    };
+    saveAuthSession(updated);
+    return updated;
+  })();
+
+  inFlightRefresh = { refreshToken, promise };
+  try {
+    return await promise;
+  } finally {
+    if (inFlightRefresh?.promise === promise) {
+      inFlightRefresh = null;
+    }
+  }
 }
 
 export async function authedRequest<T>(
@@ -188,7 +230,7 @@ export async function authedRequest<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<{ data: T; session: AuthSession }> {
-  let active = session;
+  let active = getFresherStoredSession(session);
   let res = await rawRequest<T>(active.serverUrl, path, options, active.accessToken);
   if (res.status === 401 && active.refreshToken) {
     active = await refreshSession(active);

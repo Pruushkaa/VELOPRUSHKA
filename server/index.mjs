@@ -780,7 +780,7 @@ const server = http.createServer(async (req, res) => {
 
     // Refresh token rotation
     if (req.method === 'POST' && pathname === '/api/auth/refresh') {
-      if (!checkRateLimit('refresh', ip, 40)) {
+      if (!checkRateLimit('refresh', ip, 120)) {
         return sendJson(res, 429, { error: 'Слишком много запросов обновления сессии.' });
       }
       const body = await readBody(req);
