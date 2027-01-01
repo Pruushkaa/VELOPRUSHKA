@@ -32,6 +32,7 @@ const REFRESH_TTL_REMEMBER_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const REFRESH_TTL_SESSION_SECONDS = 24 * 60 * 60; // 24 hours
 const RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const LOGIN_RE = /^[^\s]{2,64}$/;
 const NICKNAME_RE = /^[a-zA-Z0-9_.-]{2,32}$/;
 
 fs.mkdirSync(SNAPSHOTS_DIR, { recursive: true });
@@ -529,7 +530,7 @@ function issueTokenPair(user, remember = true) {
 function publicUser(user) {
   return {
     id: user.id,
-    email: user.email || `${user.username}@local`,
+    email: user.email || user.username || '',
     displayName: user.displayName || user.username || (user.email ? user.email.split('@')[0] : 'Rider'),
     nickname: user.nickname || null,
     bio: user.bio || '',
@@ -655,7 +656,11 @@ function requireAuth(req, res) {
 
 function findUserByEmail(users, email) {
   const normalized = String(email || '').trim().toLowerCase();
-  return users.find((u) => (u.email || '').toLowerCase() === normalized);
+  return users.find(
+    (u) =>
+      (u.email || '').toLowerCase() === normalized ||
+      (u.username || '').toLowerCase() === normalized
+  );
 }
 
 const server = http.createServer(async (req, res) => {
@@ -690,7 +695,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 429, { error: 'Слишком много попыток регистрации. Попробуйте позже.' });
       }
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const email = String(body.login || body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const displayName = String(body.displayName || '').trim() || email.split('@')[0] || 'Rider';
       const inviteCode = String(body.inviteCode || '').trim();
@@ -699,8 +704,8 @@ const server = http.createServer(async (req, res) => {
       if (INVITE_CODE && inviteCode !== INVITE_CODE) {
         return sendJson(res, 403, { error: 'Неверный код приглашения.' });
       }
-      if (!EMAIL_RE.test(email)) {
-        return sendJson(res, 400, { error: 'Введите корректный email.' });
+      if (!LOGIN_RE.test(email)) {
+        return sendJson(res, 400, { error: 'Введите логин (от 2 символов, без пробелов).' });
       }
       if (password.length < 8 || password.length > 128) {
         return sendJson(res, 400, { error: 'Пароль должен быть не короче 8 символов.' });
@@ -711,7 +716,7 @@ const server = http.createServer(async (req, res) => {
 
       const users = loadUsers();
       if (findUserByEmail(users, email)) {
-        return sendJson(res, 409, { error: 'Этот email уже занят.' });
+        return sendJson(res, 409, { error: 'Этот логин уже занят.' });
       }
 
       const user = {
@@ -749,18 +754,18 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 429, { error: 'Слишком много попыток входа. Попробуйте позже.' });
       }
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const email = String(body.login || body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const remember = body.remember !== false;
 
-      if (!EMAIL_RE.test(email) || !password) {
-        return sendJson(res, 400, { error: 'Введите email и пароль.' });
+      if (!LOGIN_RE.test(email) || !password) {
+        return sendJson(res, 400, { error: 'Введите логин и пароль.' });
       }
 
       const users = loadUsers();
       const user = findUserByEmail(users, email);
       if (!user || !verifyPassword(password, user.passwordHash)) {
-        return sendJson(res, 401, { error: 'Неверный email или пароль.' });
+        return sendJson(res, 401, { error: 'Неверный логин или пароль.' });
       }
 
       const tokens = issueTokenPair(user, remember);
@@ -864,9 +869,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 429, { error: 'Слишком много запросов на сброс пароля.' });
       }
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
-      if (!EMAIL_RE.test(email)) {
-        return sendJson(res, 400, { error: 'Введите корректный email.' });
+      const email = String(body.login || body.email || '').trim().toLowerCase();
+      if (!LOGIN_RE.test(email)) {
+        return sendJson(res, 400, { error: 'Введите корректный логин.' });
       }
 
       const users = loadUsers();
@@ -893,7 +898,7 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, 200, {
         ok: true,
-        message: 'Если такой email зарегистрирован, ссылка для сброса создана (в dev-режиме — в логах сервера).',
+        message: 'Если такой логин зарегистрирован, ссылка для сброса создана в логах сервера.',
       });
     }
 

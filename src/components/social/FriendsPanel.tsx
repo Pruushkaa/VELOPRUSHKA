@@ -253,7 +253,7 @@ export function FriendsPanel({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск по нику или email..."
+            placeholder="Поиск по нику или имени..."
             className="w-full h-11 pl-9 pr-8 rounded-2xl text-xs border outline-none"
             style={{
               backgroundColor: 'var(--vh-surface)',
@@ -350,7 +350,7 @@ export function FriendsPanel({
               </p>
               <p className="text-[11px]" style={{ color: 'var(--vh-text-muted)' }}>
                 {subTab === 'friends'
-                  ? 'Найди друзей по нику/email или отсканируй QR-код при встрече.'
+                  ? 'Найди друзей по нику/имени или отсканируй QR-код при встрече.'
                   : 'Новые заявки появятся здесь.'}
               </p>
             </div>

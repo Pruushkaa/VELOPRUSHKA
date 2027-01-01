@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  EMAIL_REGEX,
+  LOGIN_REGEX,
   changePassword,
   checkServerHealth,
   confirmPasswordReset,
@@ -71,7 +71,7 @@ export function AccountModal({
   const [showServerInput, setShowServerInput] = useState(false);
 
   // Auth form fields
-  const [email, setEmail] = useState('');
+  const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -160,9 +160,9 @@ export function AccountModal({
     e.preventDefault();
     setStatus(null);
 
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!EMAIL_REGEX.test(normalizedEmail)) {
-      setStatus({ type: 'err', text: 'Введите корректный email (например, name@example.com).' });
+    const normalizedLogin = login.trim().toLowerCase();
+    if (!LOGIN_REGEX.test(normalizedLogin)) {
+      setStatus({ type: 'err', text: 'Введите логин (от 2 символов, без пробелов).' });
       return;
     }
     if (authTab === 'register') {
@@ -188,7 +188,7 @@ export function AccountModal({
       if (authTab === 'register') {
         let newSession = await registerAccount({
           serverUrl: cleanUrl,
-          email: normalizedEmail,
+          email: normalizedLogin,
           password,
           displayName: displayName.trim() || undefined,
           remember: rememberMe,
@@ -198,16 +198,16 @@ export function AccountModal({
             newSession = await pushSyncData(newSession);
             setStatus({
               type: 'ok',
-              text: `Аккаунт ${newSession.user.email} создан, локальные данные перенесены в облако!`,
+              text: `Аккаунт ${newSession.user.displayName} создан, локальные данные перенесены в облако!`,
             });
           } catch {
             setStatus({
               type: 'ok',
-              text: `Аккаунт ${newSession.user.email} создан!`,
+              text: `Аккаунт ${newSession.user.displayName} создан!`,
             });
           }
         } else {
-          setStatus({ type: 'ok', text: `Аккаунт ${newSession.user.email} создан!` });
+          setStatus({ type: 'ok', text: `Аккаунт ${newSession.user.displayName} создан!` });
         }
         onSessionChange(newSession);
         setPassword('');
@@ -219,7 +219,7 @@ export function AccountModal({
       // Login
       let newSession = await loginAccount({
         serverUrl: cleanUrl,
-        email: normalizedEmail,
+        email: normalizedLogin,
         password,
         remember: rememberMe,
       });
@@ -265,15 +265,15 @@ export function AccountModal({
   const handleRequestReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatus(null);
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!EMAIL_REGEX.test(normalizedEmail)) {
-      setStatus({ type: 'err', text: 'Введите корректный email.' });
+    const normalizedLogin = login.trim().toLowerCase();
+    if (!LOGIN_REGEX.test(normalizedLogin)) {
+      setStatus({ type: 'err', text: 'Введите корректный логин.' });
       return;
     }
     setBusy(true);
     try {
       const cleanUrl = saveServerUrl(serverUrl);
-      const res = await requestPasswordReset(cleanUrl, normalizedEmail);
+      const res = await requestPasswordReset(cleanUrl, normalizedLogin);
       setResetStep('confirm');
       setStatus({ type: 'ok', text: res.message });
     } catch (err) {
@@ -437,7 +437,7 @@ export function AccountModal({
                 </h2>
                 <p className="text-xs truncate" style={{ color: 'var(--vh-text-muted)' }}>
                   {session
-                    ? `${session.user.email} · облако NAS`
+                    ? `${session.user.nickname ? `@${session.user.nickname}` : session.user.displayName} · облако NAS`
                     : 'Синхронизация гаража, поездок и список друзей'}
                 </p>
               </div>
@@ -499,22 +499,23 @@ export function AccountModal({
                   resetStep === 'request' ? (
                     <form onSubmit={handleRequestReset} className="space-y-3">
                       <p className="text-xs leading-relaxed" style={{ color: 'var(--vh-text-muted)' }}>
-                        Укажи email аккаунта. В режиме без SMTP ссылка и токен сброса появятся в
-                        логах сервера (`docker logs veloprushka-api`).
+                        Укажи логин аккаунта. Ссылка и токен сброса появятся в логах сервера
+                        (`docker logs veloprushka-api`).
                       </p>
                       <div>
                         <label
                           className="block text-[11px] font-semibold mb-1"
                           style={{ color: 'var(--vh-text-muted)' }}
                         >
-                          Email
+                          Логин
                         </label>
                         <input
-                          type="email"
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="name@example.com"
-                          autoComplete="email"
+                          type="text"
+                          value={login}
+                          onChange={(e) => setLogin(e.target.value)}
+                          placeholder="например, leva"
+                          autoCapitalize="none"
+                          autoComplete="username"
                           required
                           className="w-full h-11 px-3.5 rounded-xl text-sm outline-none border"
                           style={{
@@ -629,15 +630,15 @@ export function AccountModal({
                         className="block text-[11px] font-semibold mb-1"
                         style={{ color: 'var(--vh-text-muted)' }}
                       >
-                        Email
+                        Логин
                       </label>
                       <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="name@example.com"
+                        type="text"
+                        value={login}
+                        onChange={(e) => setLogin(e.target.value)}
+                        placeholder="например, leva"
                         autoCapitalize="none"
-                        autoComplete="email"
+                        autoComplete="username"
                         required
                         className="w-full h-11 px-3.5 rounded-xl text-sm outline-none border"
                         style={{
@@ -871,7 +872,7 @@ export function AccountModal({
                           {session.user.displayName}
                         </p>
                         <p className="text-[11px] truncate" style={{ color: 'var(--vh-text-muted)' }}>
-                          {session.user.email}
+                          {session.user.nickname ? `@${session.user.nickname}` : session.user.email}
                         </p>
                         <p className="text-[11px] mt-0.5" style={{ color: 'var(--vh-text-soft)' }}>
                           Синхронизация: {formatSyncTime(session.user.lastSyncedAt)}

@@ -156,7 +156,7 @@ export function SettingsModal({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold truncate" style={{ color: 'var(--vh-text)' }}>
-                    {session ? session.user.email : 'Аккаунт для друзей'}
+                    {session ? session.user.displayName : 'Аккаунт для друзей'}
                   </p>
                   <p className="text-[11px] truncate" style={{ color: 'var(--vh-text-muted)' }}>
                     {session

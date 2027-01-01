@@ -16,6 +16,7 @@ const SERVER_URL_KEY = CUSTOM_API_URL_STORAGE_KEY;
 export const DEFAULT_SERVER_URL = ENV_API_URL;
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const LOGIN_REGEX = /^[^\s]{2,64}$/;
 
 export function normalizeServerUrl(raw: string): string {
   return normalizeBaseUrl(raw, DEFAULT_SERVER_URL);
