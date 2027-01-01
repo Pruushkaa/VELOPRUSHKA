@@ -75,7 +75,6 @@ export function AccountModal({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -192,7 +191,6 @@ export function AccountModal({
           email: normalizedEmail,
           password,
           displayName: displayName.trim() || undefined,
-          inviteCode: inviteCode.trim() || undefined,
           remember: rememberMe,
         });
         if (hasLocal) {
@@ -723,28 +721,6 @@ export function AccountModal({
                             placeholder="повтори пароль"
                             autoComplete="new-password"
                             required
-                            className="w-full h-11 px-3.5 rounded-xl text-sm outline-none border"
-                            style={{
-                              backgroundColor: 'var(--vh-surface-alt)',
-                              borderColor: 'var(--vh-border)',
-                              color: 'var(--vh-text)',
-                            }}
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            className="block text-[11px] font-semibold mb-1"
-                            style={{ color: 'var(--vh-text-muted)' }}
-                          >
-                            Код приглашения (если нужен)
-                          </label>
-                          <input
-                            type="text"
-                            value={inviteCode}
-                            onChange={(e) => setInviteCode(e.target.value)}
-                            placeholder="спроси у Димы"
-                            autoCapitalize="none"
                             className="w-full h-11 px-3.5 rounded-xl text-sm outline-none border"
                             style={{
                               backgroundColor: 'var(--vh-surface-alt)',

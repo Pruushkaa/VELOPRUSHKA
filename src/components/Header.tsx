@@ -1,4 +1,4 @@
-import { Settings, User } from 'lucide-react';
+import { Loader2, Settings, User } from 'lucide-react';
 import { resolveMediaUrl } from '../services/social';
 import { THEMES } from '../themes';
 import type { AuthSession, Bike, DesignTheme } from '../types';
@@ -7,18 +7,28 @@ interface HeaderProps {
   activeBike?: Bike;
   theme: DesignTheme;
   session: AuthSession | null;
+  appVersion: string;
+  checkingUpdates?: boolean;
+  hasUpdate?: boolean;
+  latestVersion?: string | null;
   socialActive?: boolean;
   onOpenAccount: () => void;
   onOpenSettings: () => void;
+  onCheckUpdates?: () => void;
 }
 
 export function Header({
   activeBike,
   theme,
   session,
+  appVersion,
+  checkingUpdates = false,
+  hasUpdate = false,
+  latestVersion = null,
   socialActive,
   onOpenAccount,
   onOpenSettings,
+  onCheckUpdates,
 }: HeaderProps) {
   const cfg = THEMES[theme];
   const avatarUrl = session ? resolveMediaUrl(session.serverUrl, session.user.avatarUrl) : null;
@@ -52,12 +62,42 @@ export function Header({
             </svg>
           </div>
           <div>
-            <h1
-              className="font-display text-lg font-black tracking-tight leading-none uppercase"
-              style={{ color: 'var(--vh-text)' }}
-            >
-              VELO<span style={{ color: 'var(--vh-accent)' }}>PRUSHKA</span>
-            </h1>
+            <div className="flex items-center gap-1.5">
+              <h1
+                className="font-display text-lg font-black tracking-tight leading-none uppercase"
+                style={{ color: 'var(--vh-text)' }}
+              >
+                VELO<span style={{ color: 'var(--vh-accent)' }}>PRUSHKA</span>
+              </h1>
+              <button
+                type="button"
+                onClick={onCheckUpdates}
+                disabled={checkingUpdates || !onCheckUpdates}
+                title={
+                  hasUpdate && latestVersion
+                    ? `Доступна новая версия v${latestVersion} — нажмите, чтобы обновить`
+                    : 'Нажмите, чтобы проверить последнюю версию'
+                }
+                className="relative inline-flex items-center gap-1 text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-md leading-none active:scale-95 transition disabled:opacity-80"
+                style={{
+                  backgroundColor: hasUpdate ? 'var(--vh-accent-soft)' : 'var(--vh-surface-alt)',
+                  color: hasUpdate ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
+                  border: `1px solid ${hasUpdate ? 'var(--vh-accent)' : 'var(--vh-border)'}`,
+                }}
+              >
+                {checkingUpdates ? (
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                ) : hasUpdate ? (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full animate-pulse"
+                    style={{ backgroundColor: 'var(--vh-accent)' }}
+                  />
+                ) : null}
+                <span>
+                  {hasUpdate && latestVersion ? `v${appVersion} → v${latestVersion}` : `v${appVersion}`}
+                </span>
+              </button>
+            </div>
             {activeBike && (
               <p
                 className="text-[11px] leading-tight mt-0.5 flex items-center gap-1.5"
