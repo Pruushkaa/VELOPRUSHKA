@@ -52,6 +52,7 @@ export function ChatWindow({
   const [error, setError] = useState<string | null>(null);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
@@ -217,11 +218,13 @@ export function ChatWindow({
 
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = text.trim();
+    const rawValue = inputRef.current?.value ?? text;
+    const trimmed = rawValue.trim();
     if (!trimmed || sending) return;
     setSending(true);
     setError(null);
     setText('');
+    if (inputRef.current) inputRef.current.value = '';
     realtimeClient.send({ type: 'chat:typing', conversationId: convId, isTyping: false });
     try {
       const res = await sendChatMessage(session, convId, { text: trimmed });
@@ -231,6 +234,7 @@ export function ChatWindow({
       setTimeout(() => scrollToBottom(true), 30);
     } catch (err) {
       setText(trimmed);
+      if (inputRef.current) inputRef.current.value = trimmed;
       setError(err instanceof Error ? err.message : 'Не удалось отправить сообщение.');
     } finally {
       setSending(false);
@@ -439,9 +443,13 @@ export function ChatWindow({
         </button>
 
         <input
+          ref={inputRef}
           type="text"
           value={text}
           onChange={(e) => emitTyping(e.target.value)}
+          onCompositionUpdate={(e) => emitTyping(e.currentTarget.value)}
+          onCompositionEnd={(e) => emitTyping(e.currentTarget.value)}
+          enterKeyHint="send"
           placeholder="Сообщение..."
           maxLength={2000}
           className="flex-1 h-10 px-3 rounded-xl text-xs border outline-none"
@@ -454,9 +462,11 @@ export function ChatWindow({
 
         <button
           type="submit"
-          disabled={!text.trim() || sending}
+          disabled={sending}
           aria-label="Отправить"
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 disabled:opacity-40"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-opacity ${
+            !text.trim() || sending ? 'opacity-40' : ''
+          }`}
           style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
         >
           <Send className="w-4 h-4" />

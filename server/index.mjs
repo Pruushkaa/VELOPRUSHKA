@@ -31,7 +31,6 @@ const ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
 const REFRESH_TTL_REMEMBER_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const REFRESH_TTL_SESSION_SECONDS = 24 * 60 * 60; // 24 hours
 const RESET_TTL_MS = 30 * 60 * 1000; // 30 minutes
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const LOGIN_RE = /^[^\s]{2,64}$/;
 const NICKNAME_RE = /^[a-zA-Z0-9_.-]{2,32}$/;
 

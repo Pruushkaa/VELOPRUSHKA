@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import { apiClient, getNetworkConfig, normalizeNetworkError } from '../network';
 
 export const GITHUB_REPO = 'Pruushkaa/VELOPRUSHKA';
-const FALLBACK_APP_VERSION = '1.7.1';
+const FALLBACK_APP_VERSION = '1.7.2';
 const SKIP_STORAGE_KEY = 'veloprushka_update_skipped_v1';
 const REQUEST_TIMEOUT_MS = 10_000;
 

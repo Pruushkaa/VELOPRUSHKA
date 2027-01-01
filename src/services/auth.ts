@@ -22,7 +22,6 @@ const LEGACY_STORAGE_KEY = 'veloprushka_auth_session_v1';
 
 export const DEFAULT_SERVER_URL = getEnvDefaults().API_URL;
 
-export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const LOGIN_REGEX = /^[^\s]{2,64}$/;
 
 type AuthSessionListener = (session: AuthSession | null) => void;
