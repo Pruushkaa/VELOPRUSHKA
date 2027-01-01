@@ -5,7 +5,7 @@ import { NetworkTimeoutError, resilientFetch } from '../lib/http';
 
 export const GITHUB_REPO = 'Pruushkaa/VELOPRUSHKA';
 export const GITHUB_RELEASES_API = UPDATES_API_URL;
-const FALLBACK_APP_VERSION = '1.6.2';
+const FALLBACK_APP_VERSION = '1.6.3';
 const SKIP_STORAGE_KEY = 'veloprushka_update_skipped_v1';
 const REQUEST_TIMEOUT_MS = 10000;
 
