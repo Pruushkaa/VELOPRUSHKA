@@ -106,7 +106,7 @@ export default function App() {
   const [isSharingLocation, setIsSharingLocation] = useState(false);
   const [focusFriendId, setFocusFriendId] = useState<string | null>(null);
   const [pendingChatPartnerId, setPendingChatPartnerId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState('1.6.3');
+  const [appVersion, setAppVersion] = useState('1.7.0');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
