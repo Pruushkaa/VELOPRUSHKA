@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { BookmarkPlus, Check, Download, MessageSquare, Navigation, Radio, RotateCcw, Trash2, X } from 'lucide-react';
 import { exportCleanedGpx } from '../services/gpx';
+import { ROUTING_API_URL } from '../config/endpoints';
+import { resilientFetch } from '../lib/http';
 import { createFastTileLayer } from '../services/mapTiles';
 import { saveRouteToLibrary } from '../services/routeLibrary';
 import { formatSecondsAgo, resolveMediaUrl } from '../services/social';
@@ -194,8 +196,8 @@ export function RoutePlanner({
       setRouting(true);
       try {
         const coordStr = waypoints.map((w) => `${w.lon},${w.lat}`).join(';');
-        const url = `https://router.project-osrm.org/route/v1/bicycle/${coordStr}?overview=full&geometries=geojson`;
-        const res = await fetch(url, { signal: controller.signal });
+        const url = `${ROUTING_API_URL}/${coordStr}?overview=full&geometries=geojson`;
+        const res = await resilientFetch(url, { signal: controller.signal, timeoutMs: 10000, retries: 2 });
         if (!res.ok) throw new Error('OSRM error');
         const json = await res.json();
         const route = json.routes?.[0];

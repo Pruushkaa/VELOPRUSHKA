@@ -1,7 +1,7 @@
 {
   "name": "velo",
   "private": true,
-  "version": "1.6.1",
+  "version": "1.6.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,7 +23,10 @@
     "@capacitor/geolocation": "^9.0.1",
     "@capacitor/haptics": "^9.0.0",
     "@capacitor/local-notifications": "^9.0.1",
+    "@capacitor/network": "^9.0.3",
     "@capacitor/share": "^9.0.3",
+    "@fontsource/inter": "^6.0.2",
+    "@fontsource/plus-jakarta-sans": "^6.0.2",
     "@tailwindcss/vite": "^4.3.5",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",

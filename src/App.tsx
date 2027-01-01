@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BottomNav } from './components/BottomNav';
 import { Header } from './components/Header';
+import { NetworkStatusBanner } from './components/NetworkStatusBanner';
 import { RideTab } from './components/RideTab';
 import { TabShimmerSkeleton } from './components/ui/ShimmerSkeleton';
 import { db, seedDatabaseIfNeeded } from './db';
@@ -49,12 +50,22 @@ const TAB_ORDER: Record<TabId, number> = {
 };
 import { fetchCurrentUser, loadAuthSession, pushSyncData } from './services/auth';
 import { getCurrentLocationSafe } from './services/location';
-import { clearPendingRides, getPendingRides } from './services/offlineQueue';
+import { startNetworkMonitor } from './services/networkMonitor';
+import {
+  clearPendingRides,
+  getPendingMessages,
+  getPendingPosts,
+  getPendingRides,
+  removePendingMessage,
+  removePendingPost,
+} from './services/offlineQueue';
 import { realtimeClient } from './services/realtime';
 import {
+  createPost,
   detectInviteCodeFromLocation,
   fetchLiveFriends,
   pushLiveLocation,
+  sendChatMessage,
   stopLiveLocation,
 } from './services/social';
 import {
@@ -98,7 +109,7 @@ export default function App() {
   const [isSharingLocation, setIsSharingLocation] = useState(false);
   const [focusFriendId, setFocusFriendId] = useState<string | null>(null);
   const [pendingChatPartnerId, setPendingChatPartnerId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState('1.6.1');
+  const [appVersion, setAppVersion] = useState('1.6.2');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -255,26 +266,60 @@ export default function App() {
     };
   }, [authSession, isSharingLocation, liveHudOpen, sendLivePosition]);
 
-  // Flush offline-queued rides to cloud sync when online
+  // Flush offline-queued rides, posts, and messages when online or after VPN switch
   const syncPendingRides = useCallback(async (sessionToUse: AuthSession) => {
-    if (getPendingRides().length === 0) return;
-    try {
-      const updated = await pushSyncData(sessionToUse);
-      clearPendingRides();
-      setAuthSession(updated);
-    } catch {
-      // keep queued for next online event
+    let activeSession = sessionToUse;
+    if (getPendingRides().length > 0) {
+      try {
+        activeSession = await pushSyncData(activeSession);
+        clearPendingRides();
+        setAuthSession(activeSession);
+      } catch {
+        // keep queued for next online event
+      }
+    }
+
+    const pendingPosts = getPendingPosts();
+    for (const draft of pendingPosts) {
+      try {
+        const res = await createPost(activeSession, {
+          text: draft.text,
+          photos: draft.photos,
+          rideCard: draft.rideCard ?? undefined,
+        });
+        activeSession = res.session;
+        removePendingPost(draft.id);
+        setAuthSession(activeSession);
+      } catch {
+        break;
+      }
+    }
+
+    const pendingMessages = getPendingMessages();
+    for (const msg of pendingMessages) {
+      try {
+        const res = await sendChatMessage(activeSession, msg.conversationId, { text: msg.text });
+        activeSession = res.session;
+        removePendingMessage(msg.id);
+        setAuthSession(activeSession);
+      } catch {
+        break;
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (!authSession) return;
-    void syncPendingRides(authSession);
-    const onOnline = () => {
+    const monitor = startNetworkMonitor(() => {
+      if (authSession) {
+        void syncPendingRides(authSession);
+      }
+    });
+    if (authSession) {
       void syncPendingRides(authSession);
+    }
+    return () => {
+      monitor.stop();
     };
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
   }, [authSession, syncPendingRides]);
 
   useEffect(() => {
@@ -498,6 +543,15 @@ export default function App() {
           </motion.div>
         </AnimatePresence>
       </main>
+
+      <NetworkStatusBanner
+        onRetry={() => {
+          realtimeClient.forceReconnect();
+          if (authSession) {
+            void syncPendingRides(authSession);
+          }
+        }}
+      />
 
       <BottomNav
         activeTab={activeTab}

@@ -1,3 +1,6 @@
+import { ROUTING_API_URL } from '../config/endpoints';
+import { resilientFetch } from '../lib/http';
+
 export interface TrackPoint {
   lat: number;
   lon: number;
@@ -493,8 +496,8 @@ export async function snapSpoofGapsToRoads(
       const start = cluster.anchor;
       const end = cluster.resume;
       try {
-        const url = `https://router.project-osrm.org/route/v1/bicycle/${start.lon},${start.lat};${end.lon},${end.lat}?overview=full&geometries=geojson`;
-        const res = await fetch(url);
+        const url = `${ROUTING_API_URL}/${start.lon},${start.lat};${end.lon},${end.lat}?overview=full&geometries=geojson`;
+        const res = await resilientFetch(url, { timeoutMs: 10000, retries: 2 });
         if (!res.ok) throw new Error('OSRM unavailable');
         const json = await res.json();
         const coords: [number, number][] | undefined = json.routes?.[0]?.geometry?.coordinates;

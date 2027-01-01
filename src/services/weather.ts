@@ -1,3 +1,5 @@
+import { GEOCODING_API_URL, WEATHER_API_URL } from '../config/endpoints';
+import { resilientFetch } from '../lib/http';
 import type { CityLocation, HourlyForecast, RideWindow, WeatherData } from '../types';
 import { getCached, setCached } from './apiCache';
 
@@ -39,10 +41,10 @@ export function getWindHint(speedMs: number): string {
 export async function searchCities(query: string): Promise<CityLocation[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+  const url = `${GEOCODING_API_URL}?name=${encodeURIComponent(
     trimmed
   )}&count=6&language=ru&format=json`;
-  const res = await fetch(url);
+  const res = await resilientFetch(url, { timeoutMs: 10000, retries: 2 });
   if (!res.ok) throw new Error('Не удалось найти город');
   const json = await res.json();
   if (!Array.isArray(json.results)) return [];
@@ -83,12 +85,44 @@ export async function fetchWeather(lat: number, lon: number, forceRefresh = fals
     forecast_days: '1',
   });
 
-  const url = `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error('Ошибка загрузки погоды с Open-Meteo');
+  const url = `${WEATHER_API_URL}?${params.toString()}`;
+  let data: {
+    hourly?: {
+      time?: string[];
+      temperature_2m?: number[];
+      apparent_temperature?: number[];
+      precipitation_probability?: number[];
+      precipitation?: number[];
+      weather_code?: number[];
+      wind_speed_10m?: number[];
+      wind_direction_10m?: number[];
+    };
+    current?: {
+      time?: string;
+      temperature_2m?: number;
+      apparent_temperature?: number;
+      precipitation?: number;
+      weather_code?: number;
+      wind_speed_10m?: number;
+      wind_direction_10m?: number;
+    };
+    daily?: {
+      sunrise?: string[];
+      sunset?: string[];
+    };
+  };
+  try {
+    const res = await resilientFetch(url, { timeoutMs: 10000, retries: 2 });
+    if (!res.ok) {
+      throw new Error('Ошибка загрузки погоды с Open-Meteo');
+    }
+    data = await res.json();
+  } catch (err) {
+    // Stale-while-revalidate fallback: return last cached forecast when offline
+    const stale = getCached<WeatherData>(cacheKey, true);
+    if (stale) return stale;
+    throw err;
   }
-  const data = await res.json();
 
   const hourlyTimes: string[] = data.hourly?.time ?? [];
   const hourly: HourlyForecast[] = hourlyTimes.map((timeStr, idx) => {
@@ -96,13 +130,13 @@ export async function fetchWeather(lat: number, lon: number, forceRefresh = fals
     return {
       time: timeStr,
       hour: Number.isFinite(hourPart) ? hourPart : idx,
-      temp: data.hourly.temperature_2m?.[idx] ?? 0,
-      feelsLike: data.hourly.apparent_temperature?.[idx] ?? 0,
-      windSpeed: data.hourly.wind_speed_10m?.[idx] ?? 0,
-      windDirection: data.hourly.wind_direction_10m?.[idx] ?? 0,
-      precipProb: data.hourly.precipitation_probability?.[idx] ?? 0,
-      precip: data.hourly.precipitation?.[idx] ?? 0,
-      weatherCode: data.hourly.weather_code?.[idx] ?? 0,
+      temp: data.hourly?.temperature_2m?.[idx] ?? 0,
+      feelsLike: data.hourly?.apparent_temperature?.[idx] ?? 0,
+      windSpeed: data.hourly?.wind_speed_10m?.[idx] ?? 0,
+      windDirection: data.hourly?.wind_direction_10m?.[idx] ?? 0,
+      precipProb: data.hourly?.precipitation_probability?.[idx] ?? 0,
+      precip: data.hourly?.precipitation?.[idx] ?? 0,
+      weatherCode: data.hourly?.weather_code?.[idx] ?? 0,
     };
   });
 

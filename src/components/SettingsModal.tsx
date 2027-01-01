@@ -20,6 +20,7 @@ import { hapticLight } from '../lib/motion';
 import { THEME_LIST } from '../themes';
 import type { AppSettings, AuthSession, BackupData, DesignTheme, ThermalPreference } from '../types';
 import { BottomSheet } from './ui/BottomSheet';
+import { NetworkDiagnosticsSection } from './NetworkDiagnosticsSection';
 
 interface SettingsModalProps {
   open: boolean;
@@ -325,6 +326,9 @@ export function SettingsModal({
                   })}
                 </div>
               </div>
+
+              {/* Network & Diagnostics */}
+              <NetworkDiagnosticsSection />
 
               {/* Backup / Restore */}
               <div className="vh-surface-alt rounded-2xl p-4 space-y-3">

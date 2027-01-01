@@ -2,6 +2,7 @@ import type { PostRideCard, WeatherCondition } from '../types';
 
 const PENDING_RIDES_KEY = 'veloprushka_offline_rides_v1';
 const PENDING_POSTS_KEY = 'veloprushka_offline_posts_v1';
+const PENDING_MESSAGES_KEY = 'veloprushka_offline_messages_v1';
 
 export interface PendingRideSync {
   id: string;
@@ -17,6 +18,13 @@ export interface PendingPostDraft {
   text: string;
   photos: string[];
   rideCard?: PostRideCard | null;
+  createdAt: string;
+}
+
+export interface PendingMessageDraft {
+  id: string;
+  conversationId: string;
+  text: string;
   createdAt: string;
 }
 
@@ -80,6 +88,32 @@ export function removePendingPost(id: string): void {
   writeList(PENDING_POSTS_KEY, next);
 }
 
+export function getPendingMessages(): PendingMessageDraft[] {
+  return readList<PendingMessageDraft>(PENDING_MESSAGES_KEY);
+}
+
+export function enqueuePendingMessage(
+  draft: Omit<PendingMessageDraft, 'id' | 'createdAt'>
+): PendingMessageDraft {
+  const item: PendingMessageDraft = {
+    ...draft,
+    id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+  };
+  const next = [...getPendingMessages(), item].slice(-100);
+  writeList(PENDING_MESSAGES_KEY, next);
+  return item;
+}
+
+export function removePendingMessage(id: string): void {
+  const next = getPendingMessages().filter((m) => m.id !== id);
+  writeList(PENDING_MESSAGES_KEY, next);
+}
+
 export function hasOfflineQueueItems(): boolean {
-  return getPendingRides().length > 0 || getPendingPosts().length > 0;
+  return (
+    getPendingRides().length > 0 ||
+    getPendingPosts().length > 0 ||
+    getPendingMessages().length > 0
+  );
 }

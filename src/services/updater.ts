@@ -1,9 +1,11 @@
 import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { UPDATES_API_URL } from '../config/endpoints';
+import { NetworkTimeoutError, resilientFetch } from '../lib/http';
 
 export const GITHUB_REPO = 'Pruushkaa/VELOPRUSHKA';
-export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-const FALLBACK_APP_VERSION = '1.4.1';
+export const GITHUB_RELEASES_API = UPDATES_API_URL;
+const FALLBACK_APP_VERSION = '1.6.2';
 const SKIP_STORAGE_KEY = 'veloprushka_update_skipped_v1';
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -209,17 +211,17 @@ export function isNativeAndroidUpdaterSupported(): boolean {
 
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = await getCurrentAppVersion();
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(GITHUB_RELEASES_API, {
+    const response = await resilientFetch(UPDATES_API_URL, {
       method: 'GET',
       headers: {
         Accept: 'application/vnd.github+json',
       },
       cache: 'no-store',
-      signal: controller.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      retries: 2,
+      trackNetworkState: false,
     });
 
     if (response.status === 404) {
@@ -298,11 +300,11 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       },
     };
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (err instanceof NetworkTimeoutError || (err instanceof DOMException && err.name === 'AbortError')) {
       return {
         status: 'error',
         currentVersion,
-        message: 'Время ожидания ответа истекло. Проверьте интернет.',
+        message: 'Время ожидания ответа истекло. Проверьте интернет или VPN.',
       };
     }
     return {
@@ -310,8 +312,6 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       currentVersion,
       message: 'Нет подключения к интернету или сервер недоступен.',
     };
-  } finally {
-    window.clearTimeout(timeout);
   }
 }
 

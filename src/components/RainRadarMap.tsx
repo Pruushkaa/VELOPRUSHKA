@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { CloudRain, Pause, Play, RefreshCw } from 'lucide-react';
+import { RAINVIEWER_API_URL } from '../config/endpoints';
+import { resilientFetch } from '../lib/http';
 import { createFastTileLayer } from '../services/mapTiles';
 import type { CityLocation, DesignTheme } from '../types';
 
@@ -14,7 +16,7 @@ interface RadarFrame {
   path: string;
 }
 
-const RAINVIEWER_API = 'https://api.rainviewer.com/public/weather-maps.json';
+const RAINVIEWER_API = RAINVIEWER_API_URL;
 
 export function RainRadarMap({ theme, location }: RainRadarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -35,7 +37,7 @@ export function RainRadarMap({ theme, location }: RainRadarMapProps) {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(RAINVIEWER_API);
+      const res = await resilientFetch(RAINVIEWER_API, { timeoutMs: 10000, retries: 2 });
       if (!res.ok) throw new Error('Не удалось загрузить радар RainViewer.');
       const data = await res.json();
       const past: RadarFrame[] = Array.isArray(data?.radar?.past) ? data.radar.past : [];

@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../config/endpoints';
 import { authedRequest, normalizeServerUrl, rawRequest, saveAuthSession } from './auth';
 import type {
   AuthSession,
@@ -20,9 +21,7 @@ export function resolveMediaUrl(serverUrl: string, pathOrUrl?: string | null): s
 export function getPublicAppUrl(): string {
   const envUrl = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim();
   if (envUrl) return envUrl.replace(/\/+$/, '');
-  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
-  if (apiUrl) return apiUrl.replace(/\/+$/, '');
-  return 'https://velo.kdnfx.space';
+  return getApiBaseUrl();
 }
 
 export function buildInviteUrl(inviteCode: string): string {

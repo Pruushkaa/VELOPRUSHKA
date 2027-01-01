@@ -1,39 +1,32 @@
+import {
+  CUSTOM_API_URL_STORAGE_KEY,
+  ENV_API_URL,
+  getApiBaseUrl,
+  normalizeBaseUrl,
+  setCustomApiUrl,
+} from '../config/endpoints';
 import { db, exportBackup, importBackup } from '../db';
+import { NetworkTimeoutError, resilientFetch } from '../lib/http';
 import type { AuthSession, AuthUser, BackupData, FriendSummary } from '../types';
 
 const STORAGE_KEY = 'veloprushka_auth_session_v2';
 const LEGACY_STORAGE_KEY = 'veloprushka_auth_session_v1';
-const SERVER_URL_KEY = 'veloprushka_server_url_v1';
+const SERVER_URL_KEY = CUSTOM_API_URL_STORAGE_KEY;
 
-export const DEFAULT_SERVER_URL = (
-  (import.meta.env.VITE_API_URL as string | undefined) || 'https://velo.kdnfx.space'
-).replace(/\/+$/, '');
+export const DEFAULT_SERVER_URL = ENV_API_URL;
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export function normalizeServerUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return DEFAULT_SERVER_URL;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  return normalizeBaseUrl(raw, DEFAULT_SERVER_URL);
 }
 
 export function getSavedServerUrl(): string {
-  try {
-    return localStorage.getItem(SERVER_URL_KEY) || DEFAULT_SERVER_URL;
-  } catch {
-    return DEFAULT_SERVER_URL;
-  }
+  return getApiBaseUrl();
 }
 
 export function saveServerUrl(url: string): string {
-  const normalized = normalizeServerUrl(url);
-  try {
-    localStorage.setItem(SERVER_URL_KEY, normalized);
-  } catch {
-    // ignore storage errors
-  }
-  return normalized;
+  return setCustomApiUrl(url);
 }
 
 function parseSession(raw: string | null): AuthSession | null {
@@ -87,14 +80,6 @@ interface TokenResponse {
   user: AuthUser;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function isRetryableStatus(status: number): boolean {
-  return status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
-}
-
 export async function rawRequest<T>(
   serverUrl: string,
   path: string,
@@ -111,43 +96,31 @@ export async function rawRequest<T>(
     headers.Authorization = `Bearer ${accessToken}`;
   }
 
-  let res: Response | null = null;
-  let lastError: Error | null = null;
+  const isUpload =
+    path.includes('/avatar') ||
+    path.includes('/upload') ||
+    path.includes('/sync') ||
+    (typeof options.body === 'string' && options.body.length > 64_000) ||
+    options.body instanceof FormData;
 
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
-    try {
-      res = await fetch(`${base}${path}`, {
-        ...options,
-        headers,
-        signal: options.signal ?? controller.signal,
-      });
-      if (isRetryableStatus(res.status) && attempt < retries && !options.signal?.aborted) {
-        await sleep(500 * Math.pow(2, attempt));
-        continue;
-      }
-      lastError = null;
-      break;
-    } catch (err) {
-      if (options.signal?.aborted) {
-        throw new Error('Запрос отменён.');
-      }
-      lastError =
-        err instanceof DOMException && err.name === 'AbortError'
-          ? new Error('Сервер не отвечает (таймаут 12 сек). Проверь, что бэкенд запущен и доступен.')
-          : new Error('Нет связи с сервером. Проверь адрес и интернет.');
-      if (attempt < retries) {
-        await sleep(500 * Math.pow(2, attempt));
-        continue;
-      }
-    } finally {
-      window.clearTimeout(timeoutId);
+  let res: Response;
+  try {
+    res = await resilientFetch(`${base}${path}`, {
+      ...options,
+      headers,
+      retries,
+      isUpload,
+    });
+  } catch (err) {
+    if (options.signal?.aborted) {
+      throw new Error('Запрос отменён.');
     }
-  }
-
-  if (!res) {
-    throw lastError ?? new Error('Нет связи с сервером. Проверь адрес и интернет.');
+    if (err instanceof NetworkTimeoutError) {
+      throw new Error(
+        `Сервер не отвечает (таймаут ${Math.round(err.timeoutMs / 1000)} сек). Проверьте интернет или VPN.`
+      );
+    }
+    throw new Error('Нет связи с сервером. Проверь адрес и интернет.');
   }
 
   const text = await res.text();
