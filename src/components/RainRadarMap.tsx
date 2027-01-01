@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { CloudRain, Pause, Play, RefreshCw } from 'lucide-react';
+import { createFastTileLayer } from '../services/mapTiles';
 import type { CityLocation, DesignTheme } from '../types';
 
 interface RainRadarMapProps {
@@ -13,7 +14,6 @@ interface RadarFrame {
   path: string;
 }
 
-const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const RAINVIEWER_API = 'https://api.rainviewer.com/public/weather-maps.json';
 
 export function RainRadarMap({ theme, location }: RainRadarMapProps) {
@@ -65,14 +65,7 @@ export function RainRadarMap({ theme, location }: RainRadarMapProps) {
       attributionControl: false,
     });
 
-    const tileClass =
-      theme === 'heritage'
-        ? 'vh-map-tiles-dark'
-        : theme === 'nordic'
-        ? 'vh-map-tiles-nordic'
-        : 'vh-map-tiles-poster';
-
-    L.tileLayer(OSM_TILE_URL, { maxZoom: 18, className: tileClass }).addTo(map);
+    createFastTileLayer(theme, { maxZoom: 18 }).addTo(map);
     L.circleMarker([centerLat, centerLon], {
       radius: 5,
       fillColor: '#E63946',
@@ -82,9 +75,10 @@ export function RainRadarMap({ theme, location }: RainRadarMapProps) {
     }).addTo(map);
 
     mapRef.current = map;
-    setTimeout(() => map.invalidateSize(), 150);
+    const initResizeTimer = window.setTimeout(() => map.invalidateSize(), 150);
 
     return () => {
+      clearTimeout(initResizeTimer);
       map.remove();
       mapRef.current = null;
       radarLayerRef.current = null;

@@ -2,24 +2,58 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   Compass,
+  Moon,
   Mountain,
+  Navigation,
   Pause,
   Play,
   Radio,
   RotateCcw,
   Square,
+  Sun,
   Timer,
   TrendingUp,
   X,
 } from 'lucide-react';
 import { addRideTransaction } from '../db';
 import { formatDuration, formatPace, haversineKm } from '../services/gpx';
-import { ensureLocationPermission, getCurrentLocationSafe } from '../services/location';
+import {
+  ensureLocationPermission,
+  getCurrentLocationSafe,
+  GpsTrackFilter,
+  startBackgroundLocationWatch,
+} from '../services/location';
+import {
+  ensureNotificationPermission,
+  sendOffRouteAlert,
+  sendSplitNotification,
+  setKeepAwake,
+} from '../services/nativeFeatures';
+import { enqueuePendingRide } from '../services/offlineQueue';
+import {
+  computeElevationTotals,
+  computeSplits,
+  distanceToPolylineM,
+  downsampleTrack,
+  medianSmoothElevation,
+} from '../services/rideAnalytics';
+import { loadSavedRoutes } from '../services/routeLibrary';
 import { THEMES } from '../themes';
-import type { Bike, DesignTheme, WeatherCondition } from '../types';
+import type {
+  Bike,
+  DesignTheme,
+  Ride,
+  RideTrackPoint,
+  SavedRoute,
+  WeatherCondition,
+} from '../types';
 import { LiveMap, type LatLngPoint } from './LiveMap';
+import { RideDetailModal } from './RideDetailModal';
+
+const ACTIVE_TRACK_DRAFT_KEY = 'veloprushka_active_track_draft_v1';
 
 interface LiveRideHUDProps {
   open: boolean;
@@ -31,6 +65,11 @@ interface LiveRideHUDProps {
   onToggleShareLocation?: () => void;
   onLivePosition?: (pos: { lat: number; lon: number; speedKmh: number }) => void;
   onStopShareLocation?: () => void;
+  onRideSaved?: (distanceKm: number) => void;
+  splitNotifyKm?: 0 | 1 | 5;
+  privacyTrimMeters?: 0 | 300 | 500;
+  defaultAutoPause?: boolean;
+  defaultKeepAwake?: boolean;
 }
 
 export function LiveRideHUD({
@@ -43,6 +82,11 @@ export function LiveRideHUD({
   onToggleShareLocation,
   onLivePosition,
   onStopShareLocation,
+  onRideSaved,
+  splitNotifyKm = 5,
+  privacyTrimMeters = 0,
+  defaultAutoPause = true,
+  defaultKeepAwake = true,
 }: LiveRideHUDProps) {
   const cfg = THEMES[theme];
   const [running, setRunning] = useState(false);
@@ -61,11 +105,52 @@ export function LiveRideHUD({
   const [savedMsg, setSavedMsg] = useState('');
   const [condition, setCondition] = useState<WeatherCondition>('dry');
   const [audioCues, setAudioCues] = useState(true);
-  const [locSource, setLocSource] = useState<'gnss' | 'network'>('gnss');
+  const [amoledMode, setAmoledMode] = useState(false);
+  const [autoPauseEnabled, setAutoPauseEnabled] = useState(defaultAutoPause);
+  const [autoPaused, setAutoPaused] = useState(false);
+  const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(defaultKeepAwake);
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const [selectedRouteId, setSelectedRouteId] = useState<string>('');
+  const [offRouteM, setOffRouteM] = useState<number | null>(null);
+  const [completedRide, setCompletedRide] = useState<Ride | null>(null);
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [spoofAlerts, setSpoofAlerts] = useState(0);
   const [signalState, setSignalState] = useState<'ok' | 'weak' | 'spoof'>('ok');
   const lastCueKmRef = useRef(0);
+  const lastSplitNotifKmRef = useRef(0);
+  const slowSinceRef = useRef<number | null>(null);
+  const lastOffRouteAlertRef = useRef(0);
+  const speedRef = useRef(0);
+  const distanceRef = useRef(0);
+  const autoPausedRef = useRef(false);
+  const richTrackRef = useRef<RideTrackPoint[]>([]);
+
+  // Refresh saved routes whenever HUD opens
+  useEffect(() => {
+    if (open) {
+      setSavedRoutes(loadSavedRoutes());
+      setAutoPauseEnabled(defaultAutoPause);
+      setKeepAwakeEnabled(defaultKeepAwake);
+    }
+  }, [open, defaultAutoPause, defaultKeepAwake]);
+
+  const activeRoute = savedRoutes.find((r) => r.id === selectedRouteId) ?? null;
+  const activeRouteRef = useRef<SavedRoute | null>(null);
+  useEffect(() => {
+    activeRouteRef.current = activeRoute;
+  }, [activeRoute]);
+
+  useEffect(() => {
+    speedRef.current = speedKmh;
+  }, [speedKmh]);
+
+  useEffect(() => {
+    distanceRef.current = distanceKm;
+  }, [distanceKm]);
+
+  useEffect(() => {
+    autoPausedRef.current = autoPaused;
+  }, [autoPaused]);
 
   const playCue = () => {
     try {
@@ -92,60 +177,134 @@ export function LiveRideHUD({
   };
 
   useEffect(() => {
-    if (!audioCues || !running) return;
-    const kmStep = Math.floor(distanceKm);
-    if (kmStep >= 5 && kmStep % 5 === 0 && kmStep > lastCueKmRef.current) {
-      lastCueKmRef.current = kmStep;
+    if (!running) return;
+    const kmFloor = Math.floor(distanceKm);
+    if (audioCues && kmFloor >= 5 && kmFloor % 5 === 0 && kmFloor > lastCueKmRef.current) {
+      lastCueKmRef.current = kmFloor;
       playCue();
     }
-  }, [distanceKm, audioCues, running]);
+    if (
+      splitNotifyKm > 0 &&
+      kmFloor >= splitNotifyKm &&
+      kmFloor % splitNotifyKm === 0 &&
+      kmFloor > lastSplitNotifKmRef.current
+    ) {
+      lastSplitNotifKmRef.current = kmFloor;
+      const avg = elapsedRef.current > 0 ? distanceKm / (elapsedRef.current / 3600) : 0;
+      void sendSplitNotification({
+        km: kmFloor,
+        avgSpeedKmh: avg,
+        durationSec: elapsedRef.current,
+      });
+    }
+  }, [distanceKm, audioCues, splitNotifyKm, running]);
 
-  const lastPosRef = useRef<{ lat: number; lon: number; ele: number | null; time: number } | null>(
-    null
-  );
-  const watchIdRef = useRef<number | null>(null);
-  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const filterRef = useRef(new GpsTrackFilter());
+  const stopWatchRef = useRef<(() => Promise<void>) | null>(null);
   const speedHistoryRef = useRef<number[]>([]);
+  const trackBufferRef = useRef<LatLngPoint[]>([]);
+  const pendingFlushCountRef = useRef(0);
+  const lastUiTrackFlushRef = useRef(0);
+  const lastSparkFlushRef = useRef(0);
+  const lastOrientFlushRef = useRef(0);
+  const lastBroadcastPosRef = useRef<{ lat: number; lon: number; speedKmh: number } | null>(null);
   const elapsedRef = useRef(0);
   const [spark, setSpark] = useState<number[]>([]);
   const [track, setTrack] = useState<LatLngPoint[]>([]);
   const [currentPos, setCurrentPos] = useState<LatLngPoint | null>(null);
 
-  // Wake Lock when HUD is open and running
-  useEffect(() => {
-    if (!open || !running) return;
-    const reqWakeLock = async () => {
-      try {
-        const nav = navigator as Navigator & {
-          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
-        };
-        if (nav.wakeLock) {
-          wakeLockRef.current = await nav.wakeLock.request('screen');
-        }
-      } catch {
-        // Ignore unsupported / rejected wakeLock
-      }
-    };
-    reqWakeLock();
-    return () => {
-      wakeLockRef.current?.release().catch(() => {});
-      wakeLockRef.current = null;
-    };
-  }, [open, running]);
+  const flushTrackDraft = () => {
+    try {
+      const pts = trackBufferRef.current;
+      if (pts.length === 0) return;
+      localStorage.setItem(
+        ACTIVE_TRACK_DRAFT_KEY,
+        JSON.stringify({
+          points: pts.slice(-1000),
+          distanceKm: Number(filterRef.current ? 0 : 0),
+          updatedAt: Date.now(),
+        })
+      );
+      pendingFlushCountRef.current = 0;
+    } catch {
+      // ignore quota errors
+    }
+  };
 
-  // Timer tick (StrictMode-safe)
+  const clearTrackDraft = () => {
+    try {
+      localStorage.removeItem(ACTIVE_TRACK_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+    pendingFlushCountRef.current = 0;
+  };
+
+  // Keep-Awake (native @capacitor-community/keep-awake or Screen Wake Lock API)
   useEffect(() => {
-    if (!open || !running) return;
+    if (!open || !keepAwakeEnabled) {
+      void setKeepAwake(false);
+      return;
+    }
+    void setKeepAwake(true);
+    return () => {
+      void setKeepAwake(false);
+    };
+  }, [open, keepAwakeEnabled]);
+
+  // Ask notification permission proactively when split notifications are enabled
+  useEffect(() => {
+    if (open && running && splitNotifyKm > 0) {
+      void ensureNotificationPermission();
+    }
+  }, [open, running, splitNotifyKm]);
+
+  // Timer tick (StrictMode-safe) + stationary zeroing + Auto-Pause (< 2 km/h for > 4s)
+  useEffect(() => {
+    if (!open || !running) {
+      slowSinceRef.current = null;
+      return;
+    }
     const timer = setInterval(() => {
-      elapsedRef.current += 1;
-      setElapsedSec(elapsedRef.current);
+      const stationarySpd = filterRef.current.getStationaryAdjustedSpeed();
+      const effectiveSpeed = stationarySpd === 0 ? 0 : speedRef.current;
+      if (stationarySpd === 0) {
+        setSpeedKmh(0);
+      }
+
+      if (autoPauseEnabled) {
+        if (effectiveSpeed < 2) {
+          if (slowSinceRef.current === null) {
+            slowSinceRef.current = Date.now();
+          } else if (Date.now() - slowSinceRef.current >= 4000) {
+            if (!autoPausedRef.current) {
+              setAutoPaused(true);
+            }
+          }
+        } else {
+          slowSinceRef.current = null;
+          if (autoPausedRef.current) {
+            setAutoPaused(false);
+          }
+        }
+      } else {
+        slowSinceRef.current = null;
+        if (autoPausedRef.current) {
+          setAutoPaused(false);
+        }
+      }
+
+      if (!autoPauseEnabled || !autoPausedRef.current) {
+        elapsedRef.current += 1;
+        setElapsedSec(elapsedRef.current);
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [open, running]);
+  }, [open, running, autoPauseEnabled]);
 
-  // Two-stage instant location lock:
-  // 1) Fast cached / Wi-Fi / cell fix (<0.5s even indoors)
-  // 2) Seamless upgrade to high-accuracy GNSS (GPS+GLONASS+Galileo)
+  // Two-stage instant location lock (OS fuses GPS + GLONASS + Galileo + Wi-Fi automatically):
+  // 1) Fast cached fix (<0.5s)
+  // 2) Seamless upgrade to high-accuracy FusedLocationProvider / GNSS fix
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -165,7 +324,7 @@ export function LiveRideHUD({
       }
       if (pos.accuracy !== null && Number.isFinite(pos.accuracy)) {
         setAccuracyM(Math.round(pos.accuracy));
-        setSignalState(pos.accuracy > 35 ? 'weak' : 'ok');
+        setSignalState(pos.accuracy > 25 ? 'weak' : 'ok');
       }
       setGpsError('');
     };
@@ -174,7 +333,6 @@ export function LiveRideHUD({
       const ok = await ensureLocationPermission();
       if (!ok || cancelled) return;
 
-      // Stage 1: Instant coarse/cached fix so map snaps to you immediately indoors
       try {
         const fastPos = await getCurrentLocationSafe(false, {
           timeout: 3500,
@@ -185,8 +343,7 @@ export function LiveRideHUD({
         // Proceed to fine GNSS attempt
       }
 
-      // Stage 2: High-precision GNSS upgrade when in GNSS mode
-      if (locSource === 'gnss' && !cancelled) {
+      if (!cancelled) {
         try {
           const finePos = await getCurrentLocationSafe(true, {
             timeout: 12000,
@@ -195,127 +352,185 @@ export function LiveRideHUD({
           applyPos(finePos);
         } catch {
           if (!cancelled && !gotAnyFix) {
-            setGpsError('В здании слабый GNSS. Переключите на «→ Сеть/Wi-Fi» или выйдите на улицу.');
+            setGpsError('Ожидаем точный сигнал GNSS (GPS/ГЛОНАСС/Galileo). Выйдите на открытое место.');
           }
         }
-      } else if (!cancelled && !gotAnyFix) {
-        setGpsError('Не удалось получить координаты по сети/Wi-Fi.');
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [open, locSource]);
+  }, [open]);
 
-  // Live GPS / GNSS (GPS+GLONASS+Galileo) or Network/Wi-Fi fallback tracking
+  // Live background-capable GNSS tracking via @capacitor-community/background-geolocation
+  // (Android Foreground Service + FusedLocationProviderClient; web watchPosition fallback)
   useEffect(() => {
     if (!open || !running) return;
-    if (!navigator.geolocation) {
-      setGpsError('Геолокация не поддерживается этим устройством.');
-      return;
-    }
+    let cancelled = false;
     setGpsError('');
-    const useHighAccuracy = locSource === 'gnss';
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const { latitude, longitude, altitude, speed, accuracy } = pos.coords;
-        const now = Date.now();
-        const prev = lastPosRef.current;
-
-        const acc = Number.isFinite(accuracy) ? Math.round(accuracy) : null;
+    startBackgroundLocationWatch(
+      {
+        backgroundTitle: 'VELOPRUSHKA — запись поездки',
+        backgroundMessage: 'Идёт точная запись маршрута по GPS/ГЛОНАСС/Galileo',
+        distanceFilter: 3,
+        requestPermissions: true,
+      },
+      (coords) => {
+        if (cancelled) return;
+        const acc = coords.accuracy !== null ? Math.round(coords.accuracy) : null;
         setAccuracyM(acc);
 
-        // Ignore wildly inaccurate fixes when in GNSS mode
-        if (useHighAccuracy && acc !== null && acc > 65) {
-          setSignalState('weak');
+        const res = filterRef.current.process(coords);
+        if (!res.accepted) {
+          if (res.reason === 'accuracy') {
+            setSignalState('weak');
+          } else if (res.reason === 'jump' || res.reason === 'simulated') {
+            setSignalState('spoof');
+            setSpoofAlerts((c) => c + 1);
+          }
           return;
         }
 
-        const nextPt = { lat: latitude, lon: longitude };
+        const nowMs = Date.now();
+        setSignalState('ok');
+        setGpsError('');
+        const nextPt = { lat: res.lat, lon: res.lon };
+        lastBroadcastPosRef.current = {
+          lat: res.lat,
+          lon: res.lon,
+          speedKmh: res.smoothedSpeedKmh,
+        };
+        setCurrentPos(nextPt);
 
-        if (altitude !== null && Number.isFinite(altitude)) {
-          setElevationM(altitude);
+        if (res.altitude !== null) {
+          setElevationM(res.altitude);
         }
 
-        if (prev) {
-          const segKm = haversineKm(prev.lat, prev.lon, latitude, longitude);
-          const dtSec = (now - prev.time) / 1000;
-          if (segKm >= 0.004 && dtSec > 0.4) {
-            const rawSpd =
-              speed !== null && Number.isFinite(speed) && speed >= 0
-                ? speed * 3.6
-                : segKm / (dtSec / 3600);
+        // Buffer track points in memory and throttle UI polyline updates (1 Hz or > 4m move)
+        const buf = trackBufferRef.current;
+        const lastPt = buf[buf.length - 1];
+        const movedEnough = !lastPt || haversineKm(lastPt.lat, lastPt.lon, nextPt.lat, nextPt.lon) >= 0.004;
 
-            // Real-time anti-spoofing / anti-jamming filter: reject teleport jumps
-            if (rawSpd > 75 && segKm > 0.15) {
-              setSignalState('spoof');
-              setSpoofAlerts((c) => c + 1);
-              return;
-            }
+        let nextDistKm = distanceRef.current;
+        if (res.segmentKm > 0) {
+          nextDistKm = distanceRef.current + res.segmentKm;
+          distanceRef.current = nextDistKm;
+          setDistanceKm(nextDistKm);
+        }
+        if ((res.segmentKm > 0 && movedEnough) || buf.length === 0) {
+          trackBufferRef.current = [...buf.slice(-999), nextPt];
+          richTrackRef.current.push({
+            lat: res.lat,
+            lon: res.lon,
+            ele: res.altitude !== null ? Number(res.altitude.toFixed(1)) : undefined,
+            speedKmh: Number(res.smoothedSpeedKmh.toFixed(1)),
+            time: nowMs,
+            distKm: Number(nextDistKm.toFixed(4)),
+          });
+          if (richTrackRef.current.length > 4000) {
+            richTrackRef.current = downsampleTrack(richTrackRef.current, 2000);
+          }
+          pendingFlushCountRef.current += 1;
+          if (pendingFlushCountRef.current >= 10) {
+            flushTrackDraft();
+          }
+        }
+        if (nowMs - lastUiTrackFlushRef.current >= 1000 || (movedEnough && res.segmentKm > 0)) {
+          lastUiTrackFlushRef.current = nowMs;
+          setTrack(trackBufferRef.current);
+        }
 
-            setSignalState(acc !== null && acc > 30 ? 'weak' : 'ok');
-            setCurrentPos(nextPt);
-            setDistanceKm((d) => d + segKm);
-            setTrack((tr) => [...tr.slice(-500), nextPt]);
-
-            if (rawSpd < 110) {
-              setSpeedKmh(rawSpd);
-              setMaxSpeedKmh((m) => Math.max(m, rawSpd));
-              speedHistoryRef.current = [...speedHistoryRef.current.slice(-39), rawSpd];
-              setSpark(speedHistoryRef.current);
+        // Follow-route off-track alert (> 45 m deviation, throttled every 20 s)
+        const currentRoute = activeRouteRef.current;
+        if (currentRoute && currentRoute.points.length >= 2) {
+          const devM = distanceToPolylineM(res.lat, res.lon, currentRoute.points);
+          if (devM > 45) {
+            setOffRouteM(Math.round(devM));
+            if (nowMs - lastOffRouteAlertRef.current > 20000) {
+              lastOffRouteAlertRef.current = nowMs;
+              void sendOffRouteAlert(devM);
             }
-            if (altitude !== null && prev.ele !== null && Number.isFinite(altitude)) {
-              const dEle = altitude - prev.ele;
-              if (dEle > 1.2) setClimbM((c) => c + dEle);
-              const g = (dEle / (segKm * 1000)) * 100;
-              if (Math.abs(g) < 35) setGradePct(g);
-            }
-            lastPosRef.current = {
-              lat: latitude,
-              lon: longitude,
-              ele: altitude !== null && Number.isFinite(altitude) ? altitude : prev.ele,
-              time: now,
-            };
+          } else {
+            setOffRouteM(null);
           }
         } else {
-          setSignalState(acc !== null && acc > 30 ? 'weak' : 'ok');
-          setCurrentPos(nextPt);
-          lastPosRef.current = {
-            lat: latitude,
-            lon: longitude,
-            ele: altitude !== null && Number.isFinite(altitude) ? altitude : null,
-            time: now,
-          };
+          setOffRouteM(null);
+        }
+
+        // Instant resume from auto-pause on movement
+        if (res.smoothedSpeedKmh >= 2 && autoPausedRef.current) {
+          slowSinceRef.current = null;
+          setAutoPaused(false);
+        }
+
+        setSpeedKmh(res.smoothedSpeedKmh);
+        setMaxSpeedKmh((m) => Math.max(m, res.smoothedSpeedKmh));
+        speedHistoryRef.current = [...speedHistoryRef.current.slice(-39), res.smoothedSpeedKmh];
+        if (nowMs - lastSparkFlushRef.current >= 1000) {
+          lastSparkFlushRef.current = nowMs;
+          setSpark(speedHistoryRef.current);
+        }
+
+        if (res.climbDeltaM > 0) {
+          setClimbM((c) => c + res.climbDeltaM);
+        }
+        if (res.gradePct !== null) {
+          setGradePct(res.gradePct);
         }
       },
-      () => {
-        setGpsError(
-          locSource === 'gnss'
-            ? 'Сигнал GNSS (GPS+ГЛОНАСС) потерян. Попробуйте переключиться на «Сеть/Wi-Fi».'
-            : 'Нет доступа к геопозиции по сети.'
-        );
-      },
-      {
-        enableHighAccuracy: useHighAccuracy,
-        maximumAge: useHighAccuracy ? 1000 : 5000,
-        timeout: 10000,
+      (err) => {
+        if (cancelled) return;
+        const code = (err as { code?: string })?.code;
+        if (code === 'NOT_AUTHORIZED') {
+          setGpsError('Нет разрешения на геолокацию. Включите «Всегда» или «При использовании» в настройках Android.');
+        } else {
+          setGpsError('Слабый сигнал GNSS (GPS/ГЛОНАСС/Galileo). Проверьте, что геолокация включена.');
+        }
       }
-    );
+    )
+      .then((stop) => {
+        if (cancelled) {
+          void stop();
+        } else {
+          stopWatchRef.current = stop;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGpsError('Геолокация не поддерживается этим устройством.');
+        }
+      });
 
     return () => {
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
+      cancelled = true;
+      const stop = stopWatchRef.current;
+      stopWatchRef.current = null;
+      if (stop) {
+        void stop();
       }
     };
-  }, [open, running, locSource]);
+  }, [open, running]);
 
-  // DeviceOrientation for live bike angle / tilt
+  // Batched disk persistence for active track every 20 seconds while recording
+  useEffect(() => {
+    if (!open || !running) return;
+    const flushTimer = window.setInterval(() => {
+      if (pendingFlushCountRef.current > 0) {
+        flushTrackDraft();
+      }
+    }, 20000);
+    return () => clearInterval(flushTimer);
+  }, [open, running]);
+
+  // DeviceOrientation for live bike angle / tilt (throttled to ~10 Hz to avoid 60Hz re-renders)
   useEffect(() => {
     if (!open) return;
     const onOrient = (e: DeviceOrientationEvent) => {
+      const now = performance.now();
+      if (now - lastOrientFlushRef.current < 100) return;
+      lastOrientFlushRef.current = now;
       if (e.beta !== null) {
         setSensorActive(true);
         setPitchDeg(Number((e.beta - pitchOffset).toFixed(1)));
@@ -324,7 +539,7 @@ export function LiveRideHUD({
         setRollDeg(Number(e.gamma.toFixed(1)));
       }
     };
-    window.addEventListener('deviceorientation', onOrient);
+    window.addEventListener('deviceorientation', onOrient, { passive: true });
     return () => window.removeEventListener('deviceorientation', onOrient);
   }, [open, pitchOffset]);
 
@@ -344,8 +559,13 @@ export function LiveRideHUD({
 
   const resetRide = () => {
     setRunning(false);
+    setAutoPaused(false);
+    slowSinceRef.current = null;
     elapsedRef.current = 0;
     lastCueKmRef.current = 0;
+    lastSplitNotifKmRef.current = 0;
+    lastOffRouteAlertRef.current = 0;
+    distanceRef.current = 0;
     setElapsedSec(0);
     setDistanceKm(0);
     setSpeedKmh(0);
@@ -353,6 +573,7 @@ export function LiveRideHUD({
     setClimbM(0);
     setGradePct(0);
     setElevationM(null);
+    setOffRouteM(null);
     setSavedMsg('');
     setSpark([]);
     setTrack([]);
@@ -361,35 +582,68 @@ export function LiveRideHUD({
     setSpoofAlerts(0);
     setSignalState('ok');
     speedHistoryRef.current = [];
-    lastPosRef.current = null;
+    trackBufferRef.current = [];
+    richTrackRef.current = [];
+    lastBroadcastPosRef.current = null;
+    clearTrackDraft();
+    filterRef.current.reset();
   };
 
   const handleFinishAndSave = async () => {
     setRunning(false);
+    setAutoPaused(false);
     if (!bike?.id || distanceKm < 0.05) {
       setSavedMsg('Поездка слишком короткая для сохранения (< 50 м).');
       return;
     }
     const avg = elapsedSec > 0 ? distanceKm / (elapsedSec / 3600) : undefined;
-    await addRideTransaction({
+    const rawRich = richTrackRef.current;
+    const smoothedRich = medianSmoothElevation(rawRich, 5);
+    const eleTotals = computeElevationTotals(smoothedRich, 2.0);
+    const splits = computeSplits(smoothedRich);
+    const compactTrack = downsampleTrack(smoothedRich, 500);
+
+    const savedRide = await addRideTransaction({
       bikeId: bike.id,
       distanceKm,
+      durationSec: elapsedSec,
       avgSpeedKmh: avg,
+      maxSpeedKmh: maxSpeedKmh > 0 ? maxSpeedKmh : undefined,
+      elevationGainM: eleTotals.gainM > 0 ? eleTotals.gainM : Math.round(climbM),
+      elevationLossM: eleTotals.lossM > 0 ? eleTotals.lossM : undefined,
+      track: compactTrack.length >= 2 ? compactTrack : undefined,
+      splits: splits.length > 0 ? splits : undefined,
       condition,
     });
+    // Always record in offline sync queue so rides are pushed once online
+    if (isSignedIn) {
+      enqueuePendingRide({
+        bikeId: bike.id,
+        distanceKm,
+        avgSpeedKmh: avg,
+        condition,
+      });
+    }
+    clearTrackDraft();
     setSavedMsg(`Сохранено в Гараж: +${distanceKm.toFixed(2)} км`);
+    setCompletedRide(savedRide);
+    onRideSaved?.(distanceKm);
     onStopShareLocation?.();
   };
 
   // Periodically send live GPS position to server every 6 seconds while sharing during a ride
   useEffect(() => {
-    if (!open || !running || !isSharingLocation || !currentPos || !onLivePosition) return;
-    onLivePosition({ lat: currentPos.lat, lon: currentPos.lon, speedKmh });
+    if (!open || !running || !isSharingLocation || !onLivePosition) return;
+    if (lastBroadcastPosRef.current) {
+      onLivePosition(lastBroadcastPosRef.current);
+    }
     const interval = window.setInterval(() => {
-      onLivePosition({ lat: currentPos.lat, lon: currentPos.lon, speedKmh });
+      if (lastBroadcastPosRef.current) {
+        onLivePosition(lastBroadcastPosRef.current);
+      }
     }, 6000);
     return () => clearInterval(interval);
-  }, [open, running, isSharingLocation, currentPos, speedKmh, onLivePosition]);
+  }, [open, running, isSharingLocation, onLivePosition]);
 
   const avgSpeedKmh = elapsedSec > 0 ? distanceKm / (elapsedSec / 3600) : 0;
   const paceStr = formatPace(speedKmh > 0.8 ? speedKmh : avgSpeedKmh);
@@ -416,36 +670,57 @@ export function LiveRideHUD({
           exit={{ opacity: 0, y: 24 }}
           transition={{ duration: 0.25 }}
           className="fixed inset-0 z-[1000] flex flex-col safe-pt safe-pb overflow-y-auto"
-          style={{ backgroundColor: 'var(--vh-bg)', color: 'var(--vh-text)' }}
+          style={{
+            backgroundColor: amoledMode ? '#000000' : 'var(--vh-bg)',
+            color: amoledMode ? '#FFFFFF' : 'var(--vh-text)',
+          }}
         >
-          <div className="w-full max-w-md mx-auto px-4 py-3 flex-1 flex flex-col justify-between gap-4">
+          <div className="w-full max-w-md mx-auto px-4 py-3 flex-1 flex flex-col justify-between gap-3.5">
             {/* Top Bar */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{
-                    backgroundColor: running ? 'var(--vh-ok)' : 'var(--vh-text-soft)',
+                    backgroundColor: autoPaused
+                      ? '#F59E0B'
+                      : running
+                      ? 'var(--vh-ok)'
+                      : 'var(--vh-text-soft)',
                   }}
                 />
                 <span
                   className="text-[11px] font-bold uppercase tracking-[0.1em] truncate"
-                  style={{ color: 'var(--vh-text-muted)' }}
+                  style={{ color: amoledMode ? '#A1A1AA' : 'var(--vh-text-muted)' }}
                 >
-                  {running ? 'Запись GPS' : 'Поездка'}
+                  {autoPaused ? 'Автопауза' : running ? 'Запись GPS' : 'Поездка'}
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAmoledMode((m) => !m)}
+                  aria-label="AMOLED-режим"
+                  title={amoledMode ? 'Обычный режим' : 'AMOLED (чёрный фон)'}
+                  className="w-8 h-8 rounded-full flex items-center justify-center border shrink-0 transition"
+                  style={{
+                    backgroundColor: amoledMode ? '#18181B' : 'var(--vh-surface)',
+                    borderColor: amoledMode ? '#3F3F46' : 'var(--vh-border)',
+                    color: amoledMode ? '#FACC15' : 'var(--vh-text-muted)',
+                  }}
+                >
+                  {amoledMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                </button>
                 {isSignedIn && onToggleShareLocation && (
                   <button
                     type="button"
                     onClick={onToggleShareLocation}
                     className="px-2.5 h-8 rounded-full text-[11px] font-bold border whitespace-nowrap transition flex items-center gap-1"
                     style={{
-                      backgroundColor: isSharingLocation ? 'rgba(16,185,129,0.16)' : 'var(--vh-surface)',
-                      borderColor: isSharingLocation ? '#10B981' : 'var(--vh-border)',
-                      color: isSharingLocation ? '#059669' : 'var(--vh-text-muted)',
+                      backgroundColor: isSharingLocation ? 'rgba(16,185,129,0.16)' : amoledMode ? '#0A0A0A' : 'var(--vh-surface)',
+                      borderColor: isSharingLocation ? '#10B981' : amoledMode ? '#27272A' : 'var(--vh-border)',
+                      color: isSharingLocation ? '#10B981' : amoledMode ? '#D4D4D8' : 'var(--vh-text-muted)',
                     }}
                   >
                     <Radio className={`w-3 h-3 ${isSharingLocation ? 'animate-pulse' : ''}`} />
@@ -456,12 +731,12 @@ export function LiveRideHUD({
                   onClick={() => setAudioCues((a) => !a)}
                   className="px-2.5 h-8 rounded-full text-[11px] font-bold border whitespace-nowrap transition"
                   style={{
-                    backgroundColor: audioCues ? 'var(--vh-ok-soft)' : 'var(--vh-surface)',
-                    borderColor: audioCues ? 'var(--vh-ok)' : 'var(--vh-border)',
-                    color: audioCues ? 'var(--vh-ok)' : 'var(--vh-text-muted)',
+                    backgroundColor: audioCues ? 'var(--vh-ok-soft)' : amoledMode ? '#0A0A0A' : 'var(--vh-surface)',
+                    borderColor: audioCues ? 'var(--vh-ok)' : amoledMode ? '#27272A' : 'var(--vh-border)',
+                    color: audioCues ? 'var(--vh-ok)' : amoledMode ? '#D4D4D8' : 'var(--vh-text-muted)',
                   }}
                 >
-                  {audioCues ? '5км ♪' : 'Тихо'}
+                  {splitNotifyKm > 0 ? `${splitNotifyKm}км ♪` : audioCues ? '5км ♪' : 'Тихо'}
                 </button>
                 <button
                   onClick={() => {
@@ -469,14 +744,167 @@ export function LiveRideHUD({
                     onClose();
                   }}
                   aria-label="Закрыть велокомпьютер"
-                  className="w-8 h-8 rounded-full vh-card flex items-center justify-center shrink-0"
-                  style={{ color: 'var(--vh-text-muted)' }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border"
+                  style={{
+                    backgroundColor: amoledMode ? '#0A0A0A' : 'var(--vh-surface)',
+                    borderColor: amoledMode ? '#27272A' : 'var(--vh-border)',
+                    color: amoledMode ? '#A1A1AA' : 'var(--vh-text-muted)',
+                  }}
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
+            {/* Bike Computer Quick Toggles: Auto-Pause / Keep Awake / Follow Route */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setAutoPauseEnabled((v) => !v)}
+                className="h-9 px-3 rounded-xl text-[11px] font-bold border flex items-center justify-center gap-1.5 transition"
+                style={{
+                  backgroundColor: autoPauseEnabled
+                    ? amoledMode
+                      ? '#10241A'
+                      : 'var(--vh-ok-soft)'
+                    : amoledMode
+                    ? '#09090B'
+                    : 'var(--vh-surface)',
+                  borderColor: autoPauseEnabled
+                    ? 'var(--vh-ok)'
+                    : amoledMode
+                    ? '#27272A'
+                    : 'var(--vh-border)',
+                  color: autoPauseEnabled
+                    ? 'var(--vh-ok)'
+                    : amoledMode
+                    ? '#A1A1AA'
+                    : 'var(--vh-text-muted)',
+                }}
+              >
+                <Pause className="w-3.5 h-3.5" />
+                Автопауза {autoPauseEnabled ? 'вкл' : 'выкл'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setKeepAwakeEnabled((v) => !v)}
+                className="h-9 px-3 rounded-xl text-[11px] font-bold border flex items-center justify-center gap-1.5 transition"
+                style={{
+                  backgroundColor: keepAwakeEnabled
+                    ? amoledMode
+                      ? '#241B0A'
+                      : 'var(--vh-accent-soft)'
+                    : amoledMode
+                    ? '#09090B'
+                    : 'var(--vh-surface)',
+                  borderColor: keepAwakeEnabled
+                    ? 'var(--vh-accent)'
+                    : amoledMode
+                    ? '#27272A'
+                    : 'var(--vh-border)',
+                  color: keepAwakeEnabled
+                    ? 'var(--vh-accent)'
+                    : amoledMode
+                    ? '#A1A1AA'
+                    : 'var(--vh-text-muted)',
+                }}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                Экран {keepAwakeEnabled ? 'не гасить' : 'обычный'}
+              </button>
+            </div>
+
+            {/* Follow Route Picker (visible before start or while route selected) */}
+            {savedRoutes.length > 0 && (
+              <div
+                className="rounded-2xl px-3 py-2 flex items-center gap-2 border"
+                style={{
+                  backgroundColor: amoledMode ? '#09090B' : 'var(--vh-surface-alt)',
+                  borderColor: activeRoute ? '#38BDF8' : amoledMode ? '#27272A' : 'var(--vh-border)',
+                }}
+              >
+                <Navigation className="w-4 h-4 shrink-0" style={{ color: '#38BDF8' }} />
+                <select
+                  value={selectedRouteId}
+                  onChange={(e) => {
+                    setSelectedRouteId(e.target.value);
+                    setOffRouteM(null);
+                  }}
+                  aria-label="Выбрать маршрут для ведения"
+                  className="flex-1 bg-transparent text-xs font-semibold outline-none min-w-0 truncate"
+                  style={{ color: amoledMode ? '#FFFFFF' : 'var(--vh-text)' }}
+                >
+                  <option value="" style={{ color: '#000' }}>
+                    Ведение по маршруту: нет
+                  </option>
+                  {savedRoutes.map((rt) => (
+                    <option key={rt.id} value={rt.id} style={{ color: '#000' }}>
+                      {rt.name} ({rt.distanceKm.toFixed(1)} км)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Off-Route Deviation Banner */}
+            {offRouteM !== null && (
+              <div
+                className="rounded-2xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2 border animate-pulse"
+                style={{
+                  backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                  borderColor: '#EF4444',
+                  color: '#EF4444',
+                }}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                Отклонение от маршрута: {offRouteM} м
+              </div>
+            )}
+
+            {/* AMOLED Pure-Black High-Contrast View */}
+            {amoledMode ? (
+              <div className="flex-1 flex flex-col justify-between gap-4 py-2">
+                <div className="text-center py-4">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-zinc-500">
+                    {autoPaused ? 'АВТОПАУЗА' : 'СКОРОСТЬ'}
+                  </p>
+                  <p className="font-display text-[92px] leading-none font-black tabular-nums text-white mt-2">
+                    {speedKmh.toFixed(1)}
+                  </p>
+                  <p className="text-sm font-bold text-zinc-400 mt-1">КМ/Ч</p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-center">
+                  <div className="border border-zinc-800 rounded-3xl p-4">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      ДИСТАНЦИЯ
+                    </p>
+                    <p className="font-display text-4xl font-black tabular-nums text-white mt-1">
+                      {distanceKm.toFixed(2)}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">км</p>
+                  </div>
+                  <div className="border border-zinc-800 rounded-3xl p-4">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      ВРЕМЯ
+                    </p>
+                    <p className="font-display text-4xl font-black tabular-nums text-white mt-1">
+                      {formatDuration(elapsedSec)}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">ср. {avgSpeedKmh.toFixed(1)}</p>
+                  </div>
+                </div>
+
+                <LiveMap
+                  track={track}
+                  currentPos={currentPos}
+                  theme={theme}
+                  followRoute={activeRoute?.points}
+                  amoled
+                />
+              </div>
+            ) : (
+            <>
             {gpsError && (
               <div
                 className="rounded-2xl px-3.5 py-2.5 text-xs border"
@@ -490,48 +918,58 @@ export function LiveRideHUD({
               </div>
             )}
 
-            {/* GNSS / Network Anti-Jamming Source Strip */}
+            {/* Unified GNSS / Fused Location Status Strip */}
             <div className="vh-surface-alt rounded-2xl px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
-                <div className="min-w-0">
-                  <p className="font-bold flex items-center gap-1.5" style={{ color: 'var(--vh-text)' }}>
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor:
-                          signalState === 'spoof'
-                            ? 'var(--vh-danger)'
-                            : signalState === 'weak'
-                            ? 'var(--vh-warn)'
-                            : 'var(--vh-ok)',
-                      }}
-                    />
-                    {locSource === 'gnss' ? 'GNSS (GPS+ГЛОНАСС+Galileo)' : 'Сеть / Wi-Fi'}
-                    {accuracyM !== null ? ` · ±${accuracyM}м` : ''}
+              <div className="min-w-0">
+                <p className="font-bold flex items-center gap-1.5" style={{ color: 'var(--vh-text)' }}>
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor:
+                        signalState === 'spoof'
+                          ? 'var(--vh-danger)'
+                          : signalState === 'weak'
+                          ? 'var(--vh-warn)'
+                          : 'var(--vh-ok)',
+                    }}
+                  />
+                  GNSS (GPS+ГЛОНАСС+Galileo+Wi-Fi)
+                  {accuracyM !== null ? ` · ±${accuracyM}м` : ''}
+                </p>
+                {spoofAlerts > 0 && (
+                  <p className="font-semibold mt-0.5" style={{ color: 'var(--vh-danger)' }}>
+                    Отсеяно выбросов спуффинга: {spoofAlerts}
                   </p>
-                  {spoofAlerts > 0 && (
-                    <p className="font-semibold mt-0.5" style={{ color: 'var(--vh-danger)' }}>
-                      Отсеяно выбросов спуффинга: {spoofAlerts}
-                    </p>
-                  )}
-                </div>
-
-                <button
-                  onClick={() =>
-                    setLocSource((s) => (s === 'gnss' ? 'network' : 'gnss'))
-                  }
-                  className="px-2.5 py-1 rounded-lg font-bold border shrink-0 transition"
-                  style={{
-                    backgroundColor: locSource === 'network' ? 'var(--vh-accent)' : 'var(--vh-surface)',
-                    borderColor: locSource === 'network' ? 'var(--vh-accent)' : 'var(--vh-border)',
-                    color: locSource === 'network' ? 'var(--vh-accent-fg)' : 'var(--vh-text)',
-                  }}
-                >
-                  {locSource === 'gnss' ? '→ Сеть/Wi-Fi' : '→ GNSS'}
-                </button>
+                )}
               </div>
+              <span
+                className="px-2 py-0.5 rounded-lg font-bold shrink-0"
+                style={{
+                  backgroundColor:
+                    signalState === 'spoof'
+                      ? 'var(--vh-danger-soft)'
+                      : signalState === 'weak'
+                      ? 'var(--vh-warn-soft)'
+                      : 'var(--vh-ok-soft)',
+                  color:
+                    signalState === 'spoof'
+                      ? 'var(--vh-danger)'
+                      : signalState === 'weak'
+                      ? 'var(--vh-warn)'
+                      : 'var(--vh-ok)',
+                }}
+              >
+                {signalState === 'spoof' ? 'Фильтр' : signalState === 'weak' ? 'Слабый' : 'Точно'}
+              </span>
+            </div>
 
             {/* Live Interactive Route Map */}
-            <LiveMap track={track} currentPos={currentPos} theme={theme} />
+            <LiveMap
+              track={track}
+              currentPos={currentPos}
+              theme={theme}
+              followRoute={activeRoute?.points}
+            />
 
             {/* Main Speed Hero */}
             <div className="vh-card p-6 text-center relative overflow-hidden">
@@ -710,17 +1148,32 @@ export function LiveRideHUD({
               </div>
             </div>
 
+            </>
+            )}
+
             {savedMsg && (
               <div
-                className="rounded-2xl p-3 text-xs font-semibold flex items-center gap-2 border"
+                className="rounded-2xl p-3 text-xs font-semibold flex items-center justify-between gap-2 border"
                 style={{
                   backgroundColor: 'var(--vh-ok-soft)',
                   borderColor: 'var(--vh-ok)',
                   color: 'var(--vh-ok)',
                 }}
               >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                {savedMsg}
+                <span className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{savedMsg}</span>
+                </span>
+                {completedRide && (
+                  <button
+                    type="button"
+                    onClick={() => setCompletedRide({ ...completedRide })}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0"
+                    style={{ backgroundColor: 'var(--vh-ok)', color: '#FFFFFF' }}
+                  >
+                    Аналитика
+                  </button>
+                )}
               </div>
             )}
 
@@ -797,6 +1250,14 @@ export function LiveRideHUD({
               </div>
             </div>
           </div>
+          <RideDetailModal
+            open={Boolean(completedRide)}
+            ride={completedRide}
+            bike={bike}
+            theme={theme}
+            privacyTrimMeters={privacyTrimMeters}
+            onClose={() => setCompletedRide(null)}
+          />
         </motion.div>
       )}
     </AnimatePresence>

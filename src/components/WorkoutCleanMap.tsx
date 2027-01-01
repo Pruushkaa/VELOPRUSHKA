@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import { createFastTileLayer } from '../services/mapTiles';
 import { THEMES } from '../themes';
 import type { CleanedWorkoutResult } from '../services/gpx';
 import type { DesignTheme } from '../types';
@@ -9,8 +10,6 @@ interface WorkoutCleanMapProps {
   showCleaned: boolean;
   theme: DesignTheme;
 }
-
-const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 export function WorkoutCleanMap({ result, showCleaned, theme }: WorkoutCleanMapProps) {
   const cfg = THEMES[theme];
@@ -25,14 +24,7 @@ export function WorkoutCleanMap({ result, showCleaned, theme }: WorkoutCleanMapP
       attributionControl: false,
     });
 
-    const tileClass =
-      theme === 'heritage'
-        ? 'vh-map-tiles-dark'
-        : theme === 'nordic'
-        ? 'vh-map-tiles-nordic'
-        : 'vh-map-tiles-poster';
-
-    L.tileLayer(OSM_TILE_URL, { maxZoom: 19, className: tileClass }).addTo(map);
+    createFastTileLayer(theme).addTo(map);
     layerGroupRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 

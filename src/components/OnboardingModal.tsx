@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../db';
+import { compressPostPhoto } from '../services/imageUtils';
 import type { Bike } from '../types';
 
 interface OnboardingModalProps {
@@ -82,15 +83,16 @@ export function OnboardingModal({
 
   if (!open) return null;
 
-  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setPhotoDataUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressPostPhoto(file, 1280, 0.8);
+      setPhotoDataUrl(compressed);
+    } catch {
+      // ignore invalid image
+    }
   };
 
   const toggleComp = (id: string) => {

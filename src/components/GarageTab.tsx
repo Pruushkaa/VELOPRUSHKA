@@ -23,7 +23,7 @@ import {
   deleteRideTransaction,
   serviceComponent,
 } from '../db';
-import { downloadRideStoryPng } from '../services/shareCard';
+import { compressPostPhoto } from '../services/imageUtils';
 import { THEMES } from '../themes';
 import type {
   Bike,
@@ -34,6 +34,7 @@ import type {
   ServiceLog,
 } from '../types';
 import { PhotoDiagnostics } from './PhotoDiagnostics';
+import { RideDetailModal } from './RideDetailModal';
 import { SeasonStats } from './SeasonStats';
 
 interface GarageTabProps {
@@ -44,6 +45,7 @@ interface GarageTabProps {
   serviceLogs: ServiceLog[];
   diagnostics: DiagnosticRecord[];
   theme: DesignTheme;
+  privacyTrimMeters?: number;
   onSelectBike: (bikeId: number) => void;
 }
 
@@ -80,11 +82,15 @@ export function GarageTab({
   serviceLogs,
   diagnostics,
   theme,
+  privacyTrimMeters = 0,
   onSelectBike,
 }: GarageTabProps) {
   const cfg = THEMES[theme];
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [subTab, setSubTab] = useState<'components' | 'stats' | 'diagnostics' | 'rides' | 'history'>('components');
+  const [selectedRide, setSelectedRide] = useState<Ride | null>(null);
+  const [visibleRidesCount, setVisibleRidesCount] = useState(12);
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(12);
   const [showSpecs, setShowSpecs] = useState(false);
   const [showPassport, setShowPassport] = useState(false);
   const [newBikeOpen, setNewBikeOpen] = useState(false);
@@ -175,17 +181,16 @@ export function GarageTab({
     setEditBikeOpen(false);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !bike?.id) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result === 'string') {
-        await db.bikes.update(bike.id!, { photoDataUrl: reader.result });
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file || !bike?.id) return;
+    try {
+      const compressed = await compressPostPhoto(file, 1280, 0.8);
+      await db.bikes.update(bike.id, { photoDataUrl: compressed });
+    } catch {
+      // Fallback ignored if invalid image
+    }
   };
 
   const openAddComp = () => {
@@ -289,6 +294,7 @@ export function GarageTab({
               alt={bike.name}
               className="w-full h-full object-cover transition-all duration-500"
               style={bike.photoDataUrl ? undefined : { filter: cfg.bikeImageFilter }}
+              decoding="async"
             />
             <div
               className="absolute inset-0"
@@ -627,7 +633,7 @@ export function GarageTab({
               </p>
             </div>
           ) : (
-            rides.map((ride) => {
+            rides.slice(0, visibleRidesCount).map((ride) => {
               const condInfo = CONDITION_LABELS[ride.condition];
               const badgeColor =
                 ride.condition === 'dry'
@@ -637,9 +643,18 @@ export function GarageTab({
                   : { bg: 'var(--vh-danger-soft)', fg: 'var(--vh-danger)' };
 
               return (
-                <div key={ride.id} className="vh-card p-3.5 flex items-center justify-between gap-3">
+                <div
+                  key={ride.id}
+                  onClick={() => setSelectedRide(ride)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') setSelectedRide(ride);
+                  }}
+                  className="vh-card p-3.5 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+                >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span
                         className="font-display text-xl font-semibold tabular-nums"
                         style={{ color: 'var(--vh-text)' }}
@@ -652,6 +667,14 @@ export function GarageTab({
                           style={{ color: 'var(--vh-text-muted)' }}
                         >
                           · {ride.avgSpeedKmh.toFixed(1)} км/ч
+                        </span>
+                      )}
+                      {ride.elevationGainM !== undefined && ride.elevationGainM > 0 && (
+                        <span
+                          className="text-[11px] font-semibold tabular-nums"
+                          style={{ color: 'var(--vh-ok)' }}
+                        >
+                          · +{Math.round(ride.elevationGainM)} м
                         </span>
                       )}
                     </div>
@@ -674,15 +697,21 @@ export function GarageTab({
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
-                      onClick={() => downloadRideStoryPng(ride, bike)}
-                      aria-label="Скачать карточку заезда"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedRide(ride);
+                      }}
+                      aria-label="Открыть карточку и сплиты заезда"
                       className="w-8 h-8 rounded-full vh-surface-alt flex items-center justify-center"
                       style={{ color: 'var(--vh-accent)' }}
                     >
                       <Share2 className="w-3.5 h-3.5" />
                     </button>
                     <button
-                      onClick={() => ride.id && deleteRideTransaction(ride.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (ride.id) void deleteRideTransaction(ride.id);
+                      }}
                       aria-label="Удалить поездку"
                       className="w-8 h-8 rounded-full vh-surface-alt flex items-center justify-center"
                       style={{ color: 'var(--vh-text-soft)' }}
@@ -693,6 +722,16 @@ export function GarageTab({
                 </div>
               );
             })
+          )}
+          {rides.length > visibleRidesCount && (
+            <button
+              type="button"
+              onClick={() => setVisibleRidesCount((n) => n + 12)}
+              className="w-full h-11 rounded-2xl vh-surface-alt text-xs font-semibold transition"
+              style={{ color: 'var(--vh-text-muted)' }}
+            >
+              Показать ещё ({rides.length - visibleRidesCount})
+            </button>
           )}
         </div>
       )}
@@ -711,7 +750,7 @@ export function GarageTab({
               </p>
             </div>
           ) : (
-            serviceLogs.map((log) => (
+            serviceLogs.slice(0, visibleHistoryCount).map((log) => (
               <div key={log.id} className="vh-card p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-bold" style={{ color: 'var(--vh-text)' }}>
@@ -732,8 +771,31 @@ export function GarageTab({
               </div>
             ))
           )}
+          {serviceLogs.length > visibleHistoryCount && (
+            <button
+              type="button"
+              onClick={() => setVisibleHistoryCount((n) => n + 12)}
+              className="w-full h-11 rounded-2xl vh-surface-alt text-xs font-semibold transition"
+              style={{ color: 'var(--vh-text-muted)' }}
+            >
+              Показать ещё ({serviceLogs.length - visibleHistoryCount})
+            </button>
+          )}
         </div>
       )}
+
+      {/* Ride Analytics, Splits & Share Card Modal */}
+      <RideDetailModal
+        open={Boolean(selectedRide)}
+        ride={selectedRide}
+        bike={bike}
+        theme={theme}
+        privacyTrimMeters={privacyTrimMeters}
+        onClose={() => setSelectedRide(null)}
+        onDelete={(id) => {
+          void deleteRideTransaction(id);
+        }}
+      />
 
       {/* Add New Bike Modal */}
       <AnimatePresence>

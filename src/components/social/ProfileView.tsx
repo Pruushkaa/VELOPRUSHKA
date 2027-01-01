@@ -98,6 +98,7 @@ export function ProfileView({
 }: ProfileViewProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
+  const [visiblePostsCount, setVisiblePostsCount] = useState(12);
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [nickname, setNickname] = useState(profile.nickname || '');
@@ -517,20 +518,32 @@ export function ProfileView({
               : 'У пользователя пока нет постов.'}
           </div>
         ) : (
-          posts.map((post) => (
-            <PostCard
-              key={post.id}
-              serverUrl={serverUrl}
-              post={post}
-              onOpenAuthor={onOpenAuthor}
-              onOpenLightbox={onOpenLightbox}
-              onToggleLike={onToggleLike}
-              onAddComment={onAddComment}
-              onDeleteComment={onDeleteComment}
-              onEditPost={onEditPost}
-              onDeletePost={onDeletePost}
-            />
-          ))
+          <>
+            {posts.slice(0, visiblePostsCount).map((post) => (
+              <PostCard
+                key={post.id}
+                serverUrl={serverUrl}
+                post={post}
+                onOpenAuthor={onOpenAuthor}
+                onOpenLightbox={onOpenLightbox}
+                onToggleLike={onToggleLike}
+                onAddComment={onAddComment}
+                onDeleteComment={onDeleteComment}
+                onEditPost={onEditPost}
+                onDeletePost={onDeletePost}
+              />
+            ))}
+            {posts.length > visiblePostsCount && (
+              <button
+                type="button"
+                onClick={() => setVisiblePostsCount((n) => n + 12)}
+                className="w-full h-11 rounded-2xl vh-surface-alt text-xs font-semibold transition"
+                style={{ color: 'var(--vh-text-muted)' }}
+              >
+                Показать ещё ({posts.length - visiblePostsCount})
+              </button>
+            )}
+          </>
         )}
       </div>
 

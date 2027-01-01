@@ -74,7 +74,9 @@ export function calcTirePressure(params: {
       ? 0.84
       : 0.87; // wet
 
-  const clampBar = (val: number) => Math.max(1.2, Math.min(8.3, Math.round(val * 10) / 10));
+  // Enforce a safe lower bound for inner-tube setups to prevent pinch flats
+  const minBar = params.setup === 'tubes' ? 1.8 : 1.2;
+  const clampBar = (val: number) => Math.max(minBar, Math.min(8.3, Math.round(val * 10) / 10));
   const frontBar = clampBar(baseForLoad(frontLoad) * setupFactor * surfaceFactor);
   const rearBar = clampBar(baseForLoad(rearLoad) * setupFactor * surfaceFactor);
 

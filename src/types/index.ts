@@ -70,14 +70,46 @@ export interface ServiceLog {
   note?: string;
 }
 
+export interface RideTrackPoint {
+  lat: number;
+  lon: number;
+  ele?: number;
+  speedKmh?: number;
+  time?: number;
+  distKm?: number;
+}
+
+export interface RideSplit {
+  km: number;
+  durationSec: number;
+  avgSpeedKmh: number;
+  eleDeltaM: number;
+  distanceKm?: number;
+}
+
 export interface Ride {
   id?: number;
   bikeId: number;
   date: string;
   distanceKm: number;
+  durationSec?: number;
   avgSpeedKmh?: number;
+  maxSpeedKmh?: number;
+  elevationGainM?: number;
+  elevationLossM?: number;
+  track?: RideTrackPoint[];
+  splits?: RideSplit[];
   condition: WeatherCondition;
   weatherMultiplier: number;
+}
+
+export interface SavedRoute {
+  id: string;
+  name: string;
+  source: 'planned' | 'gpx';
+  distanceKm: number;
+  points: { lat: number; lon: number; ele?: number }[];
+  createdAt: string;
 }
 
 export interface ChecklistItem {
@@ -104,6 +136,10 @@ export interface AppSettings {
   activeBikeId: number | null;
   cachedWeather?: WeatherData | null;
   cachedWeatherAt?: string;
+  splitNotifyKm?: 0 | 1 | 5;
+  privacyTrimMeters?: 0 | 300 | 500;
+  autoPauseEnabled?: boolean;
+  keepAwakeEnabled?: boolean;
 }
 
 export interface HourlyForecast {
@@ -246,9 +282,13 @@ export interface ChatConversation {
 export interface PostRideCard {
   distanceKm: number;
   avgSpeedKmh?: number;
+  durationSec?: number;
+  elevationGainM?: number;
   date?: string;
   bikeName?: string;
   condition?: WeatherCondition;
+  track?: { lat: number; lon: number }[];
+  privacyTrimMeters?: number;
 }
 
 export interface PostComment {

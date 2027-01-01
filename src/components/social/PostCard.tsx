@@ -248,7 +248,7 @@ export function PostCard({
               onClick={() => onOpenLightbox(resolvedPhotos, idx)}
               className={`relative overflow-hidden rounded-xl border bg-black/5 ${
                 resolvedPhotos.length === 1
-                  ? 'max-h-80 w-full'
+                  ? 'aspect-[4/3] w-full'
                   : resolvedPhotos.length === 3 && idx === 0
                   ? 'col-span-2 aspect-[16/9]'
                   : 'aspect-square'
@@ -260,6 +260,7 @@ export function PostCard({
                 alt={`Фото ${idx + 1}`}
                 className="w-full h-full object-cover"
                 loading="lazy"
+                decoding="async"
               />
             </button>
           ))}

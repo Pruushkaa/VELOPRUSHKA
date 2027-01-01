@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Bike, Check, ImagePlus, Send, Trash2, X } from 'lucide-react';
 import { CONDITION_LABELS, db } from '../../db';
 import { MAX_POST_PHOTOS, compressPostPhoto } from '../../services/imageUtils';
+import { trimTrackForPrivacy } from '../../services/rideAnalytics';
 import { resolveMediaUrl } from '../../services/social';
 import type { PostRideCard, SocialPost } from '../../types';
 
@@ -39,6 +40,7 @@ export function PostComposer({
     return list.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
   }, []);
   const bikes = useLiveQuery(() => db.bikes.toArray(), []);
+  const settings = useLiveQuery(() => db.settings.get('default'), []);
 
   const totalPhotos = keepPhotos.length + newPhotos.length;
 
@@ -63,7 +65,7 @@ export function PostComposer({
     try {
       const compressed: string[] = [];
       for (const file of toProcess) {
-        const dataUrl = await compressPostPhoto(file, 1440, 0.82);
+        const dataUrl = await compressPostPhoto(file, 1280, 0.8);
         compressed.push(dataUrl);
       }
       setNewPhotos((prev) => [...prev, ...compressed]);
@@ -107,12 +109,23 @@ export function PostComposer({
     const ride = rides?.find((r) => r.id === rideId);
     if (!ride) return;
     const bike = bikes?.find((b) => b.id === ride.bikeId);
+    const trimMeters = settings?.privacyTrimMeters ?? 0;
+    const trimmedTrack =
+      ride.track && ride.track.length >= 2
+        ? (trimMeters > 0 ? trimTrackForPrivacy(ride.track, trimMeters) : ride.track).map(
+            (p) => ({ lat: p.lat, lon: p.lon })
+          )
+        : undefined;
     setRideCard({
       distanceKm: ride.distanceKm,
       avgSpeedKmh: ride.avgSpeedKmh,
+      durationSec: ride.durationSec,
+      elevationGainM: ride.elevationGainM,
       date: ride.date,
       bikeName: bike?.name,
       condition: ride.condition,
+      track: trimmedTrack,
+      privacyTrimMeters: trimMeters > 0 ? trimMeters : undefined,
     });
     setPickerOpen(false);
   };

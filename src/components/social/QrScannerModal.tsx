@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import jsQR from 'jsqr';
 import { Camera, QrCode, X } from 'lucide-react';
 import { extractInviteCode } from '../../services/social';
 
@@ -26,12 +25,18 @@ export function QrScannerModal({ open, onClose, onScanCode }: QrScannerModalProp
     let stream: MediaStream | null = null;
     let rafId = 0;
     let stopped = false;
+    let jsQRFn: typeof import('jsqr').default | null = null;
+    void import('jsqr')
+      .then((mod) => {
+        jsQRFn = mod.default;
+      })
+      .catch(() => {});
 
     const tick = () => {
       if (stopped || handledRef.current) return;
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (video && canvas && video.readyState >= video.HAVE_ENOUGH_DATA) {
+      if (jsQRFn && video && canvas && video.readyState >= video.HAVE_ENOUGH_DATA) {
         const w = video.videoWidth;
         const h = video.videoHeight;
         if (w > 0 && h > 0) {
@@ -41,7 +46,7 @@ export function QrScannerModal({ open, onClose, onScanCode }: QrScannerModalProp
           if (ctx) {
             ctx.drawImage(video, 0, 0, w, h);
             const imageData = ctx.getImageData(0, 0, w, h);
-            const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+            const decoded = jsQRFn(imageData.data, imageData.width, imageData.height, {
               inversionAttempts: 'dontInvert',
             });
             if (decoded?.data) {

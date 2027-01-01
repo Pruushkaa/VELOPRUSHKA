@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { Crosshair, Maximize2, Minimize2 } from 'lucide-react';
+import { createFastTileLayer } from '../services/mapTiles';
 import { THEMES } from '../themes';
 import type { DesignTheme } from '../types';
 
@@ -13,23 +14,24 @@ interface LiveMapProps {
   track: LatLngPoint[];
   currentPos: LatLngPoint | null;
   theme: DesignTheme;
+  followRoute?: LatLngPoint[];
+  amoled?: boolean;
 }
 
 const DEFAULT_CENTER: [number, number] = [55.7512, 37.6184]; // Moscow fallback before GPS lock
 
-const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-
-function getTileClassName(theme: DesignTheme): string {
-  if (theme === 'heritage') return 'vh-map-tiles-dark';
-  if (theme === 'nordic') return 'vh-map-tiles-nordic';
-  return 'vh-map-tiles-poster';
-}
-
-export function LiveMap({ track, currentPos, theme }: LiveMapProps) {
+export const LiveMap = memo(function LiveMap({
+  track,
+  currentPos,
+  theme,
+  followRoute,
+  amoled = false,
+}: LiveMapProps) {
   const cfg = THEMES[theme];
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileRef = useRef<L.TileLayer | null>(null);
+  const guidePolyRef = useRef<L.Polyline | null>(null);
   const polyRef = useRef<L.Polyline | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
   const haloRef = useRef<L.CircleMarker | null>(null);
@@ -52,9 +54,15 @@ export function LiveMap({ track, currentPos, theme }: LiveMapProps) {
       attributionControl: false,
     });
 
-    tileRef.current = L.tileLayer(OSM_TILE_URL, {
-      maxZoom: 19,
-      className: getTileClassName(theme),
+    tileRef.current = createFastTileLayer(theme).addTo(map);
+
+    guidePolyRef.current = L.polyline([], {
+      color: '#38BDF8',
+      weight: 4,
+      opacity: 0.78,
+      dashArray: '8, 8',
+      lineCap: 'round',
+      lineJoin: 'round',
     }).addTo(map);
 
     polyRef.current = L.polyline([], {
@@ -84,12 +92,14 @@ export function LiveMap({ track, currentPos, theme }: LiveMapProps) {
 
     mapRef.current = map;
 
-    setTimeout(() => map.invalidateSize(), 150);
+    const initResizeTimer = window.setTimeout(() => map.invalidateSize(), 150);
 
     return () => {
+      clearTimeout(initResizeTimer);
       map.remove();
       mapRef.current = null;
       tileRef.current = null;
+      guidePolyRef.current = null;
       polyRef.current = null;
       markerRef.current = null;
       haloRef.current = null;
@@ -104,15 +114,23 @@ export function LiveMap({ track, currentPos, theme }: LiveMapProps) {
     if (tileRef.current) {
       map.removeLayer(tileRef.current);
     }
-    tileRef.current = L.tileLayer(OSM_TILE_URL, {
-      maxZoom: 19,
-      className: getTileClassName(theme),
-    }).addTo(map);
+    tileRef.current = createFastTileLayer(theme).addTo(map);
 
     polyRef.current?.setStyle({ color: cfg.accentHex });
     markerRef.current?.setStyle({ fillColor: cfg.accentHex });
     haloRef.current?.setStyle({ fillColor: cfg.accentHex });
   }, [theme, cfg.accentHex]);
+
+  // Update guide route polyline (Follow Route)
+  useEffect(() => {
+    const guide = guidePolyRef.current;
+    if (!guide) return;
+    if (followRoute && followRoute.length >= 2) {
+      guide.setLatLngs(followRoute.map((pt) => [pt.lat, pt.lon] as [number, number]));
+    } else {
+      guide.setLatLngs([]);
+    }
+  }, [followRoute]);
 
   // Update polyline & current position marker
   useEffect(() => {
@@ -152,9 +170,9 @@ export function LiveMap({ track, currentPos, theme }: LiveMapProps) {
 
   return (
     <div
-      className={`vh-card overflow-hidden relative isolate transition-all duration-200 ${
-        expanded ? 'h-72' : 'h-44'
-      }`}
+      className={`overflow-hidden relative isolate transition-all duration-200 rounded-3xl ${
+        amoled ? 'border border-white/15 bg-black' : 'vh-card'
+      } ${expanded ? 'h-72' : 'h-44'}`}
     >
       <div ref={containerRef} className="w-full h-full z-0" />
 
@@ -201,4 +219,4 @@ export function LiveMap({ track, currentPos, theme }: LiveMapProps) {
       </div>
     </div>
   );
-}
+});

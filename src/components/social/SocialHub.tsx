@@ -8,6 +8,11 @@ import {
   Users,
 } from 'lucide-react';
 import { getSavedServerUrl } from '../../services/auth';
+import {
+  enqueuePendingPost,
+  getPendingPosts,
+  removePendingPost,
+} from '../../services/offlineQueue';
 import { realtimeClient } from '../../services/realtime';
 import {
   acceptFriendRequest,
@@ -53,6 +58,8 @@ interface SocialHubProps {
   session: AuthSession | null;
   onSessionChange: (session: AuthSession | null) => void;
   onOpenAccount: () => void;
+  localTotalKm?: number;
+  isRecordingRide?: boolean;
   pendingInviteCode?: string | null;
   onClearPendingInvite?: () => void;
   pendingChatPartnerId?: string | null;
@@ -66,6 +73,8 @@ export function SocialHub({
   session,
   onSessionChange,
   onOpenAccount,
+  localTotalKm = 0,
+  isRecordingRide = false,
   pendingInviteCode,
   onClearPendingInvite,
   pendingChatPartnerId,
@@ -75,6 +84,7 @@ export function SocialHub({
   const [hubTab, setHubTab] = useState<HubTab>(
     pendingChatPartnerId ? 'chats' : 'profile'
   );
+  const [visibleFeedCount, setVisibleFeedCount] = useState(12);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -138,10 +148,48 @@ export function SocialHub({
   }, [session, onSessionChange, showNotice]);
 
   useEffect(() => {
-    if (session) {
+    if (session && !isRecordingRide) {
       void loadAll();
     }
-  }, [session?.user.id]);
+  }, [session?.user.id, isRecordingRide]);
+
+  // Flush offline-queued post drafts automatically when back online
+  useEffect(() => {
+    if (!session) return;
+    const flushDrafts = async () => {
+      const drafts = getPendingPosts();
+      if (drafts.length === 0) return;
+      let active = session;
+      let publishedCount = 0;
+      for (const draft of drafts) {
+        try {
+          const { post, session: next } = await createPost(active, {
+            text: draft.text,
+            photos: draft.photos,
+            rideCard: draft.rideCard ?? null,
+          });
+          active = next;
+          removePendingPost(draft.id);
+          setMyPosts((prev) => [post, ...prev]);
+          setFeedPosts((prev) => [post, ...prev]);
+          publishedCount += 1;
+        } catch {
+          break; // still offline / server error — retry next time
+        }
+      }
+      if (publishedCount > 0) {
+        if (active.accessToken !== session.accessToken) onSessionChange(active);
+        setMyProfile((prev) =>
+          prev ? { ...prev, postsCount: prev.postsCount + publishedCount } : prev
+        );
+        showNotice(`Отправлено из офлайн-очереди постов: ${publishedCount}`);
+      }
+    };
+
+    void flushDrafts();
+    window.addEventListener('online', flushDrafts);
+    return () => window.removeEventListener('online', flushDrafts);
+  }, [session, onSessionChange, showNotice]);
 
   // Handle /invite/:code when arriving from link
   useEffect(() => {
@@ -309,16 +357,26 @@ export function SocialHub({
     rideCard: PostRideCard | null;
   }) => {
     if (!session) return;
-    const { post, session: next } = await createPost(session, {
-      text: payload.text,
-      photos: payload.newPhotos,
-      rideCard: payload.rideCard,
-    });
-    if (next.accessToken !== session.accessToken) onSessionChange(next);
-    setMyPosts((prev) => [post, ...prev]);
-    setFeedPosts((prev) => [post, ...prev]);
-    setMyProfile((prev) => (prev ? { ...prev, postsCount: prev.postsCount + 1 } : prev));
-    showNotice('Пост опубликован!');
+    try {
+      const { post, session: next } = await createPost(session, {
+        text: payload.text,
+        photos: payload.newPhotos,
+        rideCard: payload.rideCard,
+      });
+      if (next.accessToken !== session.accessToken) onSessionChange(next);
+      setMyPosts((prev) => [post, ...prev]);
+      setFeedPosts((prev) => [post, ...prev]);
+      setMyProfile((prev) => (prev ? { ...prev, postsCount: prev.postsCount + 1 } : prev));
+      showNotice('Пост опубликован!');
+    } catch (err) {
+      enqueuePendingPost({
+        text: payload.text,
+        photos: payload.newPhotos,
+        rideCard: payload.rideCard,
+      });
+      showNotice('Нет связи — черновик сохранён и отправится автоматически.', 'err');
+      throw err;
+    }
   };
 
   const handleEditPost = async (
@@ -626,20 +684,32 @@ export function SocialHub({
               <p>Добавь друзей или опубликуй первый пост выше.</p>
             </div>
           ) : (
-            feedPosts.map((post) => (
-              <PostCard
-                key={post.id}
-                serverUrl={session.serverUrl}
-                post={post}
-                onOpenAuthor={handleOpenProfile}
-                onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
-                onToggleLike={handleToggleLike}
-                onAddComment={handleAddComment}
-                onDeleteComment={handleDeleteComment}
-                onEditPost={handleEditPost}
-                onDeletePost={handleDeletePost}
-              />
-            ))
+            <>
+              {feedPosts.slice(0, visibleFeedCount).map((post) => (
+                <PostCard
+                  key={post.id}
+                  serverUrl={session.serverUrl}
+                  post={post}
+                  onOpenAuthor={handleOpenProfile}
+                  onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
+                  onToggleLike={handleToggleLike}
+                  onAddComment={handleAddComment}
+                  onDeleteComment={handleDeleteComment}
+                  onEditPost={handleEditPost}
+                  onDeletePost={handleDeletePost}
+                />
+              ))}
+              {feedPosts.length > visibleFeedCount && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleFeedCount((n) => n + 12)}
+                  className="w-full h-11 rounded-2xl vh-surface-alt text-xs font-semibold transition"
+                  style={{ color: 'var(--vh-text-muted)' }}
+                >
+                  Показать ещё ({feedPosts.length - visibleFeedCount})
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -733,7 +803,10 @@ export function SocialHub({
       {hubTab === 'profile' && !isViewingOther && myProfile && (
         <ProfileView
           serverUrl={session.serverUrl}
-          profile={myProfile}
+          profile={{
+            ...myProfile,
+            totalKm: Math.max(myProfile.totalKm || 0, localTotalKm || 0),
+          }}
           posts={myPosts}
           isOwnProfile
           onOpenAccount={onOpenAccount}

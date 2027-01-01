@@ -565,8 +565,28 @@ function computeSummary(backup) {
   };
 }
 
-function setCors(res) {
-  res.setHeader('Access-Control-Allow-Origin', CORS_ORIGIN);
+const ALLOWED_CAPACITOR_ORIGINS = [
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost',
+];
+
+function setCors(res, req) {
+  const reqOrigin = req?.headers?.origin;
+  if (CORS_ORIGIN === '*') {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin || '*');
+  } else {
+    const allowed = new Set([
+      ...CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+      ...ALLOWED_CAPACITOR_ORIGINS,
+    ]);
+    if (reqOrigin && allowed.has(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', ALLOWED_CAPACITOR_ORIGINS[0]);
+    }
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Access-Control-Max-Age', '86400');
@@ -639,7 +659,7 @@ function findUserByEmail(users, email) {
 }
 
 const server = http.createServer(async (req, res) => {
-  setCors(res);
+  setCors(res, req);
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -1017,7 +1037,7 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(filePath)) {
         return sendJson(res, 404, { error: 'Файл не найден.' });
       }
-      setCors(res);
+      setCors(res, req);
       res.writeHead(200, {
         'Content-Type': contentType,
         'Cache-Control': 'public, max-age=31536000, immutable',

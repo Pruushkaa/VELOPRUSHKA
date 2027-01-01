@@ -11,6 +11,15 @@ export default defineConfig({
           if (id.includes('node_modules/leaflet')) return 'leaflet';
           if (id.includes('node_modules/framer-motion')) return 'motion';
           if (id.includes('node_modules/dexie')) return 'db';
+          if (id.includes('node_modules/jsqr') || id.includes('node_modules/qrcode')) return 'qr';
+          if (id.includes('node_modules/lucide-react')) return 'icons';
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
           return undefined;
         },
       },
@@ -82,6 +91,20 @@ export default defineConfig({
               expiration: {
                 maxEntries: 20,
                 maxAgeSeconds: 60 * 60 * 24 * 14,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/([abc]\.tile\.openstreetmap\.fr|server\.arcgisonline\.com)\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'veloprushka-map-tiles-v2',
+              expiration: {
+                maxEntries: 1200,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
               },
               cacheableResponse: {
                 statuses: [0, 200],

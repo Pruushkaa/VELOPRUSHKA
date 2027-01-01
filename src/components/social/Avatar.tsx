@@ -34,9 +34,10 @@ export function Avatar({
       <img
         src={url}
         alt={name}
-        className={`${SIZE_MAP[size]} ${radiusClass} object-cover shrink-0 border ${className}`}
+        className={`${SIZE_MAP[size]} ${radiusClass} object-cover shrink-0 border aspect-square ${className}`}
         style={{ borderColor: 'var(--vh-border)' }}
         loading="lazy"
+        decoding="async"
       />
     );
   }

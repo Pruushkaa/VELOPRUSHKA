@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import QRCode from 'qrcode';
 import { Check, Copy, RefreshCw, Share2, X } from 'lucide-react';
 import { buildInviteUrl } from '../../services/social';
 
@@ -30,17 +29,28 @@ export function QrCodeModal({
       setQrDataUrl(null);
       return;
     }
-    QRCode.toDataURL(inviteUrl, {
-      width: 300,
-      margin: 2,
-      color: {
-        dark: '#1B1917',
-        light: '#FFFFFF',
-      },
-      errorCorrectionLevel: 'M',
-    })
-      .then((url) => setQrDataUrl(url))
-      .catch(() => setQrDataUrl(null));
+    let cancelled = false;
+    import('qrcode')
+      .then((mod) =>
+        mod.default.toDataURL(inviteUrl, {
+          width: 300,
+          margin: 2,
+          color: {
+            dark: '#1B1917',
+            light: '#FFFFFF',
+          },
+          errorCorrectionLevel: 'M',
+        })
+      )
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, inviteUrl]);
 
   const handleCopy = async () => {

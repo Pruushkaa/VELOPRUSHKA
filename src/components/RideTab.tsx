@@ -25,6 +25,7 @@ interface RideTabProps {
   theme: DesignTheme;
   chainLube?: ComponentItem;
   lastRide?: Ride;
+  isRecordingRide?: boolean;
   onStartLiveRide: () => void;
 }
 
@@ -43,6 +44,7 @@ export function RideTab({
   theme,
   chainLube,
   lastRide,
+  isRecordingRide = false,
   onStartLiveRide,
 }: RideTabProps) {
   const cfg = THEMES[theme];
@@ -87,11 +89,11 @@ export function RideTab({
     if (cached && !weather) {
       setWeather(cached);
     }
-    if (!isFresh) {
+    if (!isFresh && !isRecordingRide) {
       loadWeatherFor(settings.location ?? DEFAULT_CITY);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings?.id]);
+  }, [settings?.id, isRecordingRide]);
 
   useEffect(() => {
     if (!cityModalOpen) return;

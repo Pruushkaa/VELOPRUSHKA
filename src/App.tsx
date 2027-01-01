@@ -1,20 +1,59 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AccountModal } from './components/AccountModal';
-import { AddRideModal } from './components/AddRideModal';
 import { BottomNav } from './components/BottomNav';
-import { GarageTab } from './components/GarageTab';
 import { Header } from './components/Header';
-import { LiveRideHUD } from './components/LiveRideHUD';
-import { MapTab } from './components/MapTab';
-import { OnboardingModal } from './components/OnboardingModal';
 import { RideTab } from './components/RideTab';
-import { SettingsModal } from './components/SettingsModal';
-import { SocialHub } from './components/social/SocialHub';
-import { ToolsTab } from './components/ToolsTab';
 import { db, seedDatabaseIfNeeded } from './db';
-import { fetchCurrentUser, loadAuthSession } from './services/auth';
+
+// Lazy-load heavy tabs and modals so the home screen ("Выезд") renders immediately
+const GarageTab = lazy(() =>
+  import('./components/GarageTab').then((m) => ({ default: m.GarageTab }))
+);
+const MapTab = lazy(() =>
+  import('./components/MapTab').then((m) => ({ default: m.MapTab }))
+);
+const ToolsTab = lazy(() =>
+  import('./components/ToolsTab').then((m) => ({ default: m.ToolsTab }))
+);
+const SocialHub = lazy(() =>
+  import('./components/social/SocialHub').then((m) => ({ default: m.SocialHub }))
+);
+const LiveRideHUD = lazy(() =>
+  import('./components/LiveRideHUD').then((m) => ({ default: m.LiveRideHUD }))
+);
+const AddRideModal = lazy(() =>
+  import('./components/AddRideModal').then((m) => ({ default: m.AddRideModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal }))
+);
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal }))
+);
+
+function TabSkeleton() {
+  return (
+    <div className="space-y-3 animate-pulse" aria-busy="true" aria-label="Загрузка раздела">
+      <div className="vh-card h-12 rounded-2xl" />
+      <div className="vh-card h-44 rounded-3xl" />
+      <div className="grid grid-cols-2 gap-3">
+        <div className="vh-card h-24 rounded-2xl" />
+        <div className="vh-card h-24 rounded-2xl" />
+      </div>
+      <div className="vh-card h-28 rounded-2xl" />
+    </div>
+  );
+}
+import { fetchCurrentUser, loadAuthSession, pushSyncData } from './services/auth';
+import { getCurrentLocationSafe } from './services/location';
+import { clearPendingRides, getPendingRides } from './services/offlineQueue';
 import { realtimeClient } from './services/realtime';
 import {
   detectInviteCodeFromLocation,
@@ -22,6 +61,14 @@ import {
   pushLiveLocation,
   stopLiveLocation,
 } from './services/social';
+import {
+  checkForAppUpdate,
+  clearSkippedVersion,
+  getCurrentAppVersion,
+  isVersionSkippedToday,
+  skipVersionForToday,
+  type AppUpdateInfo,
+} from './services/updater';
 import { THEMES } from './themes';
 import type {
   AuthSession,
@@ -55,6 +102,81 @@ export default function App() {
   const [isSharingLocation, setIsSharingLocation] = useState(false);
   const [focusFriendId, setFocusFriendId] = useState<string | null>(null);
   const [pendingChatPartnerId, setPendingChatPartnerId] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState('1.5.0');
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateToast, setUpdateToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const showUpdateToast = useCallback((type: 'ok' | 'err', text: string) => {
+    setUpdateToast({ type, text });
+  }, []);
+
+  useEffect(() => {
+    if (!updateToast) return;
+    const timer = window.setTimeout(() => setUpdateToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [updateToast]);
+
+  const handleCheckUpdatesManual = useCallback(async () => {
+    if (checkingUpdates) return;
+    setCheckingUpdates(true);
+    try {
+      const result = await checkForAppUpdate();
+      setAppVersion(result.currentVersion);
+      if (result.status === 'update_available') {
+        clearSkippedVersion();
+        setAvailableUpdate(result.update);
+        setSettingsOpen(false);
+        setUpdateModalOpen(true);
+      } else if (result.status === 'up_to_date') {
+        showUpdateToast('ok', `У вас установлена последняя версия (v${result.currentVersion}).`);
+      } else if (result.status === 'no_apk') {
+        showUpdateToast('err', `Найдена версия v${result.latestVersion}, но APK-файл ещё не прикреплён.`);
+      } else {
+        showUpdateToast('err', result.message);
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, [checkingUpdates, showUpdateToast]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentAppVersion().then((v) => {
+      if (!cancelled) setAppVersion(v);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Silent automatic update check on startup
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      checkForAppUpdate()
+        .then((result) => {
+          if (cancelled) return;
+          setAppVersion(result.currentVersion);
+          if (
+            result.status === 'update_available' &&
+            !isVersionSkippedToday(result.update.version)
+          ) {
+            setAvailableUpdate(result.update);
+            setUpdateModalOpen(true);
+          }
+        })
+        .catch(() => {
+          // Silently ignore errors on background startup check
+        });
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [ready]);
 
   // Connect WebSocket & load active live friends whenever auth session is active
   useEffect(() => {
@@ -113,27 +235,51 @@ export default function App() {
   // Background GPS broadcast when sharing is enabled outside LiveRideHUD (e.g. from Map tab)
   useEffect(() => {
     if (!authSession || !isSharingLocation || liveHudOpen) return;
-    if (!navigator.geolocation) return;
+    let cancelled = false;
 
     const pushCurrent = () => {
-      navigator.geolocation.getCurrentPosition(
-        (p) => {
-          const speedKmh = p.coords.speed && p.coords.speed > 0 ? p.coords.speed * 3.6 : 0;
+      getCurrentLocationSafe(true, { maximumAge: 5000, timeout: 10000 })
+        .then((p) => {
+          if (cancelled) return;
+          const speedKmh = p.speed && p.speed > 0 ? p.speed * 3.6 : 0;
           sendLivePosition({
-            lat: p.coords.latitude,
-            lon: p.coords.longitude,
+            lat: p.latitude,
+            lon: p.longitude,
             speedKmh,
           });
-        },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
-      );
+        })
+        .catch(() => {});
     };
 
     pushCurrent();
     const timer = window.setInterval(pushCurrent, 7000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [authSession, isSharingLocation, liveHudOpen, sendLivePosition]);
+
+  // Flush offline-queued rides to cloud sync when online
+  const syncPendingRides = useCallback(async (sessionToUse: AuthSession) => {
+    if (getPendingRides().length === 0) return;
+    try {
+      const updated = await pushSyncData(sessionToUse);
+      clearPendingRides();
+      setAuthSession(updated);
+    } catch {
+      // keep queued for next online event
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authSession) return;
+    void syncPendingRides(authSession);
+    const onOnline = () => {
+      void syncPendingRides(authSession);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [authSession, syncPendingRides]);
 
   useEffect(() => {
     seedDatabaseIfNeeded().then(() => setReady(true));
@@ -165,6 +311,7 @@ export default function App() {
   const bikesQuery = useLiveQuery(() => db.bikes.toArray(), []);
   const bikes = bikesQuery ?? [];
   const activeBike = bikes.find((b) => b.id === settings?.activeBikeId) ?? bikes[0];
+  const localTotalKm = bikes.reduce((sum, b) => sum + (b.totalKm || 0), 0);
   const needsOnboarding = bikesQuery !== undefined && bikesQuery.length === 0;
 
   const components =
@@ -259,65 +406,79 @@ export default function App() {
                 theme={activeTheme}
                 chainLube={chainLube}
                 lastRide={rides[0]}
+                isRecordingRide={liveHudOpen}
                 onStartLiveRide={() => setLiveHudOpen(true)}
               />
             )}
             {activeTab === 'garage' && (
-              <GarageTab
-                bikes={bikes}
-                bike={activeBike}
-                components={components}
-                rides={rides}
-                serviceLogs={serviceLogs}
-                diagnostics={diagnostics}
-                theme={activeTheme}
-                onSelectBike={async (bikeId) => {
-                  await db.settings.update('default', { activeBikeId: bikeId });
-                }}
-              />
+              <Suspense fallback={<TabSkeleton />}>
+                <GarageTab
+                  bikes={bikes}
+                  bike={activeBike}
+                  components={components}
+                  rides={rides}
+                  serviceLogs={serviceLogs}
+                  diagnostics={diagnostics}
+                  theme={activeTheme}
+                  privacyTrimMeters={settings?.privacyTrimMeters ?? 0}
+                  onSelectBike={async (bikeId) => {
+                    await db.settings.update('default', { activeBikeId: bikeId });
+                  }}
+                />
+              </Suspense>
             )}
             {activeTab === 'map' && (
-              <MapTab
-                theme={activeTheme}
-                bike={activeBike}
-                location={settings?.location}
-                onOpenLiveHUD={() => setLiveHudOpen(true)}
-                isSignedIn={Boolean(authSession)}
-                serverUrl={authSession?.serverUrl}
-                liveFriends={liveFriends}
-                isSharingLocation={isSharingLocation}
-                onToggleShareLocation={toggleShareLocation}
-                focusFriendId={focusFriendId}
-                onFocusHandled={() => setFocusFriendId(null)}
-                onMessageFriend={(userId) => {
-                  setPendingChatPartnerId(userId);
-                  setActiveTab('social');
-                }}
-              />
+              <Suspense fallback={<TabSkeleton />}>
+                <MapTab
+                  theme={activeTheme}
+                  bike={activeBike}
+                  location={settings?.location}
+                  onOpenLiveHUD={() => setLiveHudOpen(true)}
+                  isSignedIn={Boolean(authSession)}
+                  serverUrl={authSession?.serverUrl}
+                  liveFriends={liveFriends}
+                  isSharingLocation={isSharingLocation}
+                  onToggleShareLocation={toggleShareLocation}
+                  focusFriendId={focusFriendId}
+                  onFocusHandled={() => setFocusFriendId(null)}
+                  onMessageFriend={(userId) => {
+                    setPendingChatPartnerId(userId);
+                    setActiveTab('social');
+                  }}
+                />
+              </Suspense>
             )}
-            {activeTab === 'tools' && <ToolsTab />}
+            {activeTab === 'tools' && (
+              <Suspense fallback={<TabSkeleton />}>
+                <ToolsTab />
+              </Suspense>
+            )}
             {activeTab === 'social' && (
-              <SocialHub
-                session={authSession}
-                onSessionChange={setAuthSession}
-                onOpenAccount={() => setAccountOpen(true)}
-                pendingInviteCode={pendingInviteCode}
-                onClearPendingInvite={() => {
-                  setPendingInviteCode(null);
-                  if (
-                    window.location.pathname.startsWith('/invite/') ||
-                    window.location.search.includes('invite=')
-                  ) {
-                    window.history.replaceState({}, '', '/');
-                  }
-                }}
-                pendingChatPartnerId={pendingChatPartnerId}
-                onClearPendingChatPartner={() => setPendingChatPartnerId(null)}
-                onOpenLiveOnMap={(userId) => {
-                  setFocusFriendId(userId);
-                  setActiveTab('map');
-                }}
-              />
+              <Suspense fallback={<TabSkeleton />}>
+                <SocialHub
+                  session={authSession}
+                  onSessionChange={setAuthSession}
+                  onOpenAccount={() => setAccountOpen(true)}
+                  localTotalKm={localTotalKm}
+                  isRecordingRide={liveHudOpen}
+                  pendingInviteCode={pendingInviteCode}
+                  onClearPendingInvite={() => {
+                    setPendingInviteCode(null);
+                    if (
+                      window.location.pathname.startsWith('/invite/') ||
+                      window.location.search.includes('invite=')
+                    ) {
+                      window.history.replaceState({}, '', '/');
+                    }
+                  }}
+                  pendingChatPartnerId={pendingChatPartnerId}
+                  onClearPendingChatPartner={() => setPendingChatPartnerId(null)}
+                  onOpenLiveOnMap={(userId) => {
+                    setFocusFriendId(userId);
+                    setActiveTab('map');
+                  }}
+                />
+              </Suspense>
             )}
           </motion.div>
         </AnimatePresence>
@@ -330,56 +491,120 @@ export default function App() {
         onAddRide={() => setAddRideOpen(true)}
       />
 
-      <AddRideModal
-        open={addRideOpen}
-        onClose={() => setAddRideOpen(false)}
-        bike={activeBike}
-        chainLube={chainLube}
-      />
+      {addRideOpen && (
+        <Suspense fallback={null}>
+          <AddRideModal
+            open={addRideOpen}
+            onClose={() => setAddRideOpen(false)}
+            bike={activeBike}
+            chainLube={chainLube}
+          />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={settings}
-        theme={activeTheme}
-        onChangeTheme={handleChangeTheme}
-        session={authSession}
-        onOpenAccount={() => {
-          setSettingsOpen(false);
-          setAccountOpen(true);
-        }}
-        onOpenGuide={() => {
-          setSettingsOpen(false);
-          setGuideOpen(true);
-        }}
-      />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            settings={settings}
+            theme={activeTheme}
+            onChangeTheme={handleChangeTheme}
+            session={authSession}
+            onOpenAccount={() => {
+              setSettingsOpen(false);
+              setAccountOpen(true);
+            }}
+            onOpenGuide={() => {
+              setSettingsOpen(false);
+              setGuideOpen(true);
+            }}
+            appVersion={appVersion}
+            checkingUpdates={checkingUpdates}
+            onCheckUpdates={handleCheckUpdatesManual}
+          />
+        </Suspense>
+      )}
 
-      <AccountModal
-        open={accountOpen}
-        onClose={() => setAccountOpen(false)}
-        session={authSession}
-        onSessionChange={setAuthSession}
-        initialResetToken={resetToken}
-      />
+      {updateModalOpen && availableUpdate && (
+        <Suspense fallback={null}>
+          <UpdateModal
+            open={updateModalOpen}
+            currentVersion={appVersion}
+            update={availableUpdate}
+            onDismissForToday={(v) => skipVersionForToday(v)}
+            onClose={() => setUpdateModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <OnboardingModal
-        open={needsOnboarding || guideOpen}
-        canClose={!needsOnboarding}
-        onClose={() => setGuideOpen(false)}
-        onComplete={() => setGuideOpen(false)}
-      />
+      <AnimatePresence>
+        {updateToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.2 }}
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-2rem)] max-w-sm rounded-2xl px-4 py-3 text-xs font-medium shadow-xl border"
+            style={{
+              backgroundColor: 'var(--vh-surface)',
+              borderColor: updateToast.type === 'ok' ? 'var(--vh-ok)' : 'var(--vh-danger)',
+              color: updateToast.type === 'ok' ? 'var(--vh-ok)' : 'var(--vh-danger)',
+            }}
+            role="status"
+          >
+            {updateToast.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <LiveRideHUD
-        open={liveHudOpen}
-        onClose={() => setLiveHudOpen(false)}
-        bike={activeBike}
-        theme={activeTheme}
-        isSignedIn={Boolean(authSession)}
-        isSharingLocation={isSharingLocation}
-        onToggleShareLocation={toggleShareLocation}
-        onLivePosition={sendLivePosition}
-        onStopShareLocation={stopSharingLocation}
-      />
+      {accountOpen && (
+        <Suspense fallback={null}>
+          <AccountModal
+            open={accountOpen}
+            onClose={() => setAccountOpen(false)}
+            session={authSession}
+            onSessionChange={setAuthSession}
+            initialResetToken={resetToken}
+          />
+        </Suspense>
+      )}
+
+      {(needsOnboarding || guideOpen) && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            open={needsOnboarding || guideOpen}
+            canClose={!needsOnboarding}
+            onClose={() => setGuideOpen(false)}
+            onComplete={() => setGuideOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {liveHudOpen && (
+        <Suspense fallback={null}>
+          <LiveRideHUD
+            open={liveHudOpen}
+            onClose={() => setLiveHudOpen(false)}
+            bike={activeBike}
+            theme={activeTheme}
+            isSignedIn={Boolean(authSession)}
+            isSharingLocation={isSharingLocation}
+            onToggleShareLocation={toggleShareLocation}
+            onLivePosition={sendLivePosition}
+            onStopShareLocation={stopSharingLocation}
+            splitNotifyKm={settings?.splitNotifyKm ?? 5}
+            privacyTrimMeters={settings?.privacyTrimMeters ?? 0}
+            defaultAutoPause={settings?.autoPauseEnabled ?? true}
+            defaultKeepAwake={settings?.keepAwakeEnabled ?? true}
+            onRideSaved={() => {
+              if (authSession) {
+                void syncPendingRides(authSession);
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

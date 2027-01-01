@@ -1,4 +1,7 @@
 import type { CityLocation, HourlyForecast, RideWindow, WeatherData } from '../types';
+import { getCached, setCached } from './apiCache';
+
+const WEATHER_CACHE_TTL_MS = 12 * 60 * 1000; // 12 minutes
 
 export interface WeatherCodeInfo {
   label: string;
@@ -60,7 +63,13 @@ export async function searchCities(query: string): Promise<CityLocation[]> {
   );
 }
 
-export async function fetchWeather(lat: number, lon: number): Promise<WeatherData> {
+export async function fetchWeather(lat: number, lon: number, forceRefresh = false): Promise<WeatherData> {
+  const cacheKey = `weather:${lat.toFixed(2)}:${lon.toFixed(2)}`;
+  if (!forceRefresh) {
+    const cached = getCached<WeatherData>(cacheKey);
+    if (cached) return cached;
+  }
+
   const params = new URLSearchParams({
     latitude: lat.toString(),
     longitude: lon.toString(),
@@ -101,7 +110,7 @@ export async function fetchWeather(lat: number, lon: number): Promise<WeatherDat
   const currentHour = Number(currentTimeStr.slice(11, 13));
   const matchedHour = hourly.find((h) => h.hour === currentHour) ?? hourly[0];
 
-  return {
+  const result: WeatherData = {
     current: {
       temp: data.current?.temperature_2m ?? matchedHour?.temp ?? 0,
       feelsLike: data.current?.apparent_temperature ?? matchedHour?.feelsLike ?? 0,
@@ -117,6 +126,9 @@ export async function fetchWeather(lat: number, lon: number): Promise<WeatherDat
     sunset: data.daily?.sunset?.[0],
     updatedAt: new Date().toISOString(),
   };
+
+  setCached(cacheKey, result, WEATHER_CACHE_TTL_MS);
+  return result;
 }
 
 export function getMinutesUntilSunset(sunsetIso?: string): number | null {

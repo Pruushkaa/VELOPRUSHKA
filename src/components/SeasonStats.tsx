@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CalendarDays, Target, TrendingUp } from 'lucide-react';
+import { Award, CalendarDays, Target, TrendingUp } from 'lucide-react';
 import type { Bike, Ride } from '../types';
 
 interface SeasonStatsProps {
@@ -10,6 +10,7 @@ interface SeasonStatsProps {
 const GOAL_KEY = 'veloprushka_monthly_goal_km';
 
 export function SeasonStats({ rides }: SeasonStatsProps) {
+  const [chartMode, setChartMode] = useState<'weeks' | 'months'>('weeks');
   const [monthlyGoalKm, setMonthlyGoalKm] = useState<number>(() => {
     const saved = Number(localStorage.getItem(GOAL_KEY));
     return Number.isFinite(saved) && saved >= 10 ? saved : 300;
@@ -40,6 +41,9 @@ export function SeasonStats({ rides }: SeasonStatsProps) {
     let yearKm = 0;
     let speedSum = 0;
     let speedCount = 0;
+    let longestRideKm = 0;
+    let bestMaxSpeedKmh = 0;
+    let bestElevationGainM = 0;
 
     // 8 weekly buckets
     const weeks = Array.from({ length: 8 }, (_, idx) => {
@@ -55,6 +59,19 @@ export function SeasonStats({ rides }: SeasonStatsProps) {
       };
     });
 
+    // 6 monthly buckets
+    const MONTH_NAMES = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
+    const months = Array.from({ length: 6 }, (_, idx) => {
+      const ms = new Date(now.getFullYear(), now.getMonth() - (5 - idx), 1);
+      const me = new Date(ms.getFullYear(), ms.getMonth() + 1, 1);
+      return {
+        label: MONTH_NAMES[ms.getMonth()],
+        start: ms.getTime(),
+        end: me.getTime(),
+        km: 0,
+      };
+    });
+
     // 70-day heatmap (10 weeks)
     const dayMap = new Map<string, number>();
 
@@ -64,6 +81,12 @@ export function SeasonStats({ rides }: SeasonStatsProps) {
       if (ts >= startOfWeek.getTime()) weekKm += r.distanceKm;
       if (ts >= startOfMonth.getTime()) monthKm += r.distanceKm;
       if (ts >= startOfYear.getTime()) yearKm += r.distanceKm;
+      if (r.distanceKm > longestRideKm) longestRideKm = r.distanceKm;
+      if (r.maxSpeedKmh && r.maxSpeedKmh > bestMaxSpeedKmh) bestMaxSpeedKmh = r.maxSpeedKmh;
+      else if (r.avgSpeedKmh && r.avgSpeedKmh > bestMaxSpeedKmh) bestMaxSpeedKmh = r.avgSpeedKmh;
+      if (r.elevationGainM && r.elevationGainM > bestElevationGainM) {
+        bestElevationGainM = r.elevationGainM;
+      }
       if (r.avgSpeedKmh) {
         speedSum += r.avgSpeedKmh;
         speedCount++;
@@ -72,6 +95,13 @@ export function SeasonStats({ rides }: SeasonStatsProps) {
       for (const w of weeks) {
         if (ts >= w.start && ts < w.end) {
           w.km += r.distanceKm;
+          break;
+        }
+      }
+
+      for (const m of months) {
+        if (ts >= m.start && ts < m.end) {
+          m.km += r.distanceKm;
           break;
         }
       }
@@ -97,8 +127,13 @@ export function SeasonStats({ rides }: SeasonStatsProps) {
       monthKm,
       yearKm,
       avgSpeed: speedCount ? speedSum / speedCount : 0,
+      longestRideKm,
+      bestMaxSpeedKmh,
+      bestElevationGainM,
       weeks,
       maxWeekKm: Math.max(10, ...weeks.map((w) => w.km)),
+      months,
+      maxMonthKm: Math.max(20, ...months.map((m) => m.km)),
       heatmap,
     };
   }, [rides]);
@@ -176,30 +211,91 @@ export function SeasonStats({ rides }: SeasonStatsProps) {
         </div>
       </div>
 
-      {/* Weekly Mileage Bar Chart */}
-      <div className="vh-card p-4 space-y-3">
+      {/* Personal Records */}
+      <div className="vh-card p-4 space-y-2.5">
         <h3 className="text-sm font-extrabold flex items-center gap-1.5" style={{ color: 'var(--vh-text)' }}>
-          <TrendingUp className="w-4 h-4" style={{ color: 'var(--vh-ok)' }} />
-          Километраж по неделям
+          <Award className="w-4 h-4" style={{ color: 'var(--vh-accent)' }} />
+          Личные рекорды
         </h3>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="vh-surface-alt rounded-2xl p-2.5">
+            <p className="text-[9px] font-bold uppercase" style={{ color: 'var(--vh-text-muted)' }}>
+              Самая длинная
+            </p>
+            <p className="font-display text-lg font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-text)' }}>
+              {stats.longestRideKm > 0 ? stats.longestRideKm.toFixed(1) : '—'}
+              {stats.longestRideKm > 0 && <span className="text-[10px] font-sans ml-0.5">км</span>}
+            </p>
+          </div>
+          <div className="vh-surface-alt rounded-2xl p-2.5">
+            <p className="text-[9px] font-bold uppercase" style={{ color: 'var(--vh-text-muted)' }}>
+              Макс. скорость
+            </p>
+            <p className="font-display text-lg font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-accent)' }}>
+              {stats.bestMaxSpeedKmh > 0 ? stats.bestMaxSpeedKmh.toFixed(1) : '—'}
+              {stats.bestMaxSpeedKmh > 0 && <span className="text-[9px] font-sans ml-0.5">км/ч</span>}
+            </p>
+          </div>
+          <div className="vh-surface-alt rounded-2xl p-2.5">
+            <p className="text-[9px] font-bold uppercase" style={{ color: 'var(--vh-text-muted)' }}>
+              Лучший набор
+            </p>
+            <p className="font-display text-lg font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-ok)' }}>
+              {stats.bestElevationGainM > 0 ? `+${Math.round(stats.bestElevationGainM)}` : '—'}
+              {stats.bestElevationGainM > 0 && <span className="text-[10px] font-sans ml-0.5">м</span>}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Weekly / Monthly Mileage Bar Chart */}
+      <div className="vh-card p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold flex items-center gap-1.5" style={{ color: 'var(--vh-text)' }}>
+            <TrendingUp className="w-4 h-4" style={{ color: 'var(--vh-ok)' }} />
+            Пробег по {chartMode === 'weeks' ? 'неделям' : 'месяцам'}
+          </h3>
+          <div className="flex gap-1 vh-surface-alt p-0.5 rounded-lg">
+            {(
+              [
+                { id: 'weeks', label: 'Нед' },
+                { id: 'months', label: 'Мес' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setChartMode(opt.id)}
+                className="px-2 py-0.5 rounded-md text-[10px] font-bold transition"
+                style={{
+                  backgroundColor: chartMode === opt.id ? 'var(--vh-surface)' : 'transparent',
+                  color: chartMode === opt.id ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex items-end justify-between gap-1.5 h-24">
-          {stats.weeks.map((w) => {
-            const hPct = w.km > 0 ? Math.max(12, (w.km / stats.maxWeekKm) * 100) : 6;
+          {(chartMode === 'weeks' ? stats.weeks : stats.months).map((bucket) => {
+            const maxVal = chartMode === 'weeks' ? stats.maxWeekKm : stats.maxMonthKm;
+            const hPct = bucket.km > 0 ? Math.max(12, (bucket.km / maxVal) * 100) : 6;
             return (
-              <div key={w.label} className="flex-1 flex flex-col items-center justify-end h-full gap-1">
+              <div key={bucket.label} className="flex-1 flex flex-col items-center justify-end h-full gap-1">
                 <span className="text-[9px] font-bold tabular-nums" style={{ color: 'var(--vh-text-muted)' }}>
-                  {w.km > 0 ? Math.round(w.km) : ''}
+                  {bucket.km > 0 ? Math.round(bucket.km) : ''}
                 </span>
                 <div
                   className="w-full rounded-md transition-all"
                   style={{
                     height: `${hPct}%`,
-                    backgroundColor: w.km > 0 ? 'var(--vh-accent)' : 'var(--vh-surface-alt)',
-                    border: w.km > 0 ? 'none' : '1px solid var(--vh-border)',
+                    backgroundColor: bucket.km > 0 ? 'var(--vh-accent)' : 'var(--vh-surface-alt)',
+                    border: bucket.km > 0 ? 'none' : '1px solid var(--vh-border)',
                   }}
                 />
                 <span className="text-[8px] font-semibold tabular-nums" style={{ color: 'var(--vh-text-soft)' }}>
-                  {w.label}
+                  {bucket.label}
                 </span>
               </div>
             );

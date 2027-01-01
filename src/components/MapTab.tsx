@@ -11,7 +11,8 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { addRideTransaction } from '../db';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { addRideTransaction, db } from '../db';
 import {
   buildElevationSvgPath,
   cleanSpoofedTrack,
@@ -24,10 +25,13 @@ import {
   type CleanedWorkoutResult,
   type CleanSensitivity,
 } from '../services/gpx';
+import { computeSplits, downsampleTrack } from '../services/rideAnalytics';
+import { saveRouteToLibrary } from '../services/routeLibrary';
 import { THEMES } from '../themes';
 import type { Bike, CityLocation, DesignTheme, LiveFriend, WeatherCondition } from '../types';
 import { RainRadarMap } from './RainRadarMap';
 import { RoutePlanner } from './RoutePlanner';
+import { TracksHeatmap } from './TracksHeatmap';
 import { WorkoutCleanMap } from './WorkoutCleanMap';
 
 interface MapTabProps {
@@ -82,7 +86,8 @@ export function MapTab({
 }: MapTabProps) {
   const cfg = THEMES[theme];
   const fileRef = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<'route' | 'radar' | 'gpx'>('route');
+  const [mode, setMode] = useState<'route' | 'heatmap' | 'radar' | 'gpx'>('route');
+  const allRides = useLiveQuery(() => db.rides.toArray(), []) ?? [];
   const [showLiveFriends, setShowLiveFriends] = useState(true);
   const [result, setResult] = useState<CleanedWorkoutResult | null>(null);
   const [sensitivity, setSensitivity] = useState<CleanSensitivity>('balanced');
@@ -151,12 +156,40 @@ export function MapTab({
 
   const handleImportToGarage = async () => {
     if (!activeWorkout || !bike?.id) return;
+    const compactTrack = downsampleTrack(
+      activeWorkout.points.map((p) => ({
+        lat: p.lat,
+        lon: p.lon,
+        ele: p.ele,
+        speedKmh: p.speedKmh,
+        time: p.time,
+        distKm: p.distKm,
+      })),
+      500
+    );
+    const splits = computeSplits(compactTrack);
+
     await addRideTransaction({
       bikeId: bike.id,
       distanceKm: activeWorkout.distanceKm,
+      durationSec: activeWorkout.durationSec > 0 ? activeWorkout.durationSec : undefined,
       avgSpeedKmh: activeWorkout.avgSpeedKmh > 0 ? activeWorkout.avgSpeedKmh : undefined,
+      maxSpeedKmh: activeWorkout.maxSpeedKmh > 0 ? activeWorkout.maxSpeedKmh : undefined,
+      elevationGainM: activeWorkout.elevationGainM,
+      elevationLossM: activeWorkout.elevationLossM,
+      track: compactTrack.length >= 2 ? compactTrack : undefined,
+      splits: splits.length > 0 ? splits : undefined,
       condition,
     });
+
+    if (compactTrack.length >= 2) {
+      saveRouteToLibrary({
+        name: activeWorkout.name,
+        source: 'gpx',
+        distanceKm: activeWorkout.distanceKm,
+        points: compactTrack.map((p) => ({ lat: p.lat, lon: p.lon, ele: p.ele })),
+      });
+    }
     const entry: SavedTrackSummary = {
       id: `${Date.now()}`,
       name: activeWorkout.name,
@@ -209,12 +242,13 @@ export function MapTab({
       </button>
 
       {/* Clean Single-Purpose Mode Switcher — one map at a time */}
-      <div className="grid grid-cols-3 gap-1 vh-surface-alt p-1 rounded-2xl">
+      <div className="grid grid-cols-4 gap-1 vh-surface-alt p-1 rounded-2xl">
         {(
           [
             { id: 'route', label: 'Маршрут' },
+            { id: 'heatmap', label: 'Мои треки' },
             { id: 'radar', label: 'Радар' },
-            { id: 'gpx', label: 'Импорт GPX' },
+            { id: 'gpx', label: 'GPX' },
           ] as const
         ).map((tab) => {
           const active = mode === tab.id;
@@ -222,7 +256,7 @@ export function MapTab({
             <button
               key={tab.id}
               onClick={() => setMode(tab.id)}
-              className="h-10 rounded-xl text-xs font-extrabold transition"
+              className="h-10 rounded-xl text-[11px] font-extrabold transition"
               style={{
                 backgroundColor: active ? 'var(--vh-surface)' : 'transparent',
                 color: active ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
@@ -279,6 +313,11 @@ export function MapTab({
           onFocusHandled={onFocusHandled}
           onMessageFriend={onMessageFriend}
         />
+      )}
+
+      {/* Mode 1b: All Saved Rides Heatmap */}
+      {mode === 'heatmap' && (
+        <TracksHeatmap rides={allRides} theme={theme} location={location} />
       )}
 
       {/* Mode 2: Live RainViewer Precipitation Radar */}

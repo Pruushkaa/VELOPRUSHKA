@@ -8,6 +8,8 @@ import type {
   ComponentItem,
   DiagnosticRecord,
   Ride,
+  RideSplit,
+  RideTrackPoint,
   ServiceLog,
   WeatherCondition,
 } from '../types';
@@ -57,6 +59,15 @@ class VeloHubDB extends Dexie {
       settings: 'id',
     });
     this.version(2).stores({
+      bikes: '++id, name, createdAt',
+      components: '++id, bikeId, name, isChainLube',
+      serviceLogs: '++id, bikeId, componentId, date',
+      rides: '++id, bikeId, date, condition',
+      checklist: '++id, sortOrder',
+      settings: 'id',
+      diagnostics: '++id, bikeId, partType, createdAt',
+    });
+    this.version(3).stores({
       bikes: '++id, name, createdAt',
       components: '++id, bikeId, name, isChainLube',
       serviceLogs: '++id, bikeId, componentId, date',
@@ -201,6 +212,10 @@ export function seedDatabaseIfNeeded(): Promise<void> {
         location: null,
         activeBikeId: bikeId,
         cachedWeather: null,
+        splitNotifyKm: 5,
+        privacyTrimMeters: 0,
+        autoPauseEnabled: true,
+        keepAwakeEnabled: true,
       });
     } else if (!existingSettings.activeBikeId && bikeId !== null) {
       await db.settings.update('default', { activeBikeId: bikeId });
@@ -213,25 +228,42 @@ export function seedDatabaseIfNeeded(): Promise<void> {
 export async function addRideTransaction(params: {
   bikeId: number;
   distanceKm: number;
+  durationSec?: number;
   avgSpeedKmh?: number;
+  maxSpeedKmh?: number;
+  elevationGainM?: number;
+  elevationLossM?: number;
+  track?: RideTrackPoint[];
+  splits?: RideSplit[];
   condition: WeatherCondition;
-}) {
+}): Promise<Ride> {
   const multiplier = CONDITION_MULTIPLIERS[params.condition];
   const distance = Number(params.distanceKm.toFixed(2));
   const now = new Date().toISOString();
 
+  const rideObj: Ride = {
+    bikeId: params.bikeId,
+    date: now,
+    distanceKm: distance,
+    durationSec: params.durationSec !== undefined ? Math.round(params.durationSec) : undefined,
+    avgSpeedKmh: params.avgSpeedKmh ? Number(params.avgSpeedKmh.toFixed(1)) : undefined,
+    maxSpeedKmh: params.maxSpeedKmh ? Number(params.maxSpeedKmh.toFixed(1)) : undefined,
+    elevationGainM:
+      params.elevationGainM !== undefined ? Math.round(params.elevationGainM) : undefined,
+    elevationLossM:
+      params.elevationLossM !== undefined ? Math.round(params.elevationLossM) : undefined,
+    track: params.track && params.track.length > 0 ? params.track : undefined,
+    splits: params.splits && params.splits.length > 0 ? params.splits : undefined,
+    condition: params.condition,
+    weatherMultiplier: multiplier,
+  };
+
+  let createdId = 0;
   await db.transaction('rw', [db.bikes, db.components, db.rides], async () => {
     const bike = await db.bikes.get(params.bikeId);
     if (!bike) throw new Error('Велосипед не найден');
 
-    await db.rides.add({
-      bikeId: params.bikeId,
-      date: now,
-      distanceKm: distance,
-      avgSpeedKmh: params.avgSpeedKmh ? Number(params.avgSpeedKmh.toFixed(1)) : undefined,
-      condition: params.condition,
-      weatherMultiplier: multiplier,
-    });
+    createdId = await db.rides.add(rideObj);
 
     await db.bikes.update(params.bikeId, {
       totalKm: Number((bike.totalKm + distance).toFixed(2)),
@@ -245,6 +277,8 @@ export async function addRideTransaction(params: {
       });
     }
   });
+
+  return { ...rideObj, id: createdId };
 }
 
 export async function deleteRideTransaction(rideId: number) {

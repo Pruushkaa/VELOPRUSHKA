@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Download, MessageSquare, Navigation, Radio, RotateCcw, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Check, Download, MessageSquare, Navigation, Radio, RotateCcw, Trash2, X } from 'lucide-react';
 import { exportCleanedGpx } from '../services/gpx';
+import { createFastTileLayer } from '../services/mapTiles';
+import { saveRouteToLibrary } from '../services/routeLibrary';
 import { formatSecondsAgo, resolveMediaUrl } from '../services/social';
 import { THEMES } from '../themes';
 import type { CityLocation, DesignTheme, LiveFriend } from '../types';
@@ -22,8 +24,6 @@ interface Waypoint {
   lat: number;
   lon: number;
 }
-
-const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 export function RoutePlanner({
   theme,
@@ -47,6 +47,7 @@ export function RoutePlanner({
   const [distanceKm, setDistanceKm] = useState(0);
   const [durationMin, setDurationMin] = useState(0);
   const [routing, setRouting] = useState(false);
+  const [savedForFollow, setSavedForFollow] = useState(false);
   const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
 
   const selectedFriend =
@@ -65,14 +66,7 @@ export function RoutePlanner({
       attributionControl: false,
     });
 
-    const tileClass =
-      theme === 'heritage'
-        ? 'vh-map-tiles-dark'
-        : theme === 'nordic'
-        ? 'vh-map-tiles-nordic'
-        : 'vh-map-tiles-poster';
-
-    L.tileLayer(OSM_TILE_URL, { maxZoom: 19, className: tileClass }).addTo(map);
+    createFastTileLayer(theme).addTo(map);
     markersRef.current = L.layerGroup().addTo(map);
     liveLayerRef.current = L.layerGroup().addTo(map);
     routeLayerRef.current = L.polyline([], {
@@ -226,6 +220,18 @@ export function RoutePlanner({
     return () => controller.abort();
   }, [waypoints]);
 
+  const handleSaveForFollow = () => {
+    if (routeCoords.length < 2) return;
+    saveRouteToLibrary({
+      name: `Маршрут A→B (${distanceKm.toFixed(1)} км)`,
+      source: 'planned',
+      distanceKm: Number(distanceKm.toFixed(2)),
+      points: routeCoords,
+    });
+    setSavedForFollow(true);
+    setTimeout(() => setSavedForFollow(false), 2500);
+  };
+
   const handleExportGpx = () => {
     if (routeCoords.length < 2) return;
     const xml = exportCleanedGpx({
@@ -376,13 +382,26 @@ export function RoutePlanner({
           Сброс
         </button>
         <button
+          onClick={handleSaveForFollow}
+          disabled={routeCoords.length < 2}
+          className="h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-35 transition"
+          style={{
+            backgroundColor: savedForFollow ? 'var(--vh-ok)' : 'var(--vh-surface-alt)',
+            color: savedForFollow ? '#FFFFFF' : 'var(--vh-text)',
+          }}
+          title="Сохранить для ведения в велокомпьютере"
+        >
+          {savedForFollow ? <Check className="w-3.5 h-3.5" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
+          {savedForFollow ? 'Готово' : 'В трекер'}
+        </button>
+        <button
           onClick={handleExportGpx}
           disabled={routeCoords.length < 2}
           className="flex-1 h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-35 transition"
           style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
         >
           <Download className="w-3.5 h-3.5" />
-          Скачать GPX
+          GPX
         </button>
       </div>
     </div>

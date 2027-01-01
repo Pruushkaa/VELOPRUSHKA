@@ -87,11 +87,20 @@ interface TokenResponse {
   user: AuthUser;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
+}
+
 export async function rawRequest<T>(
   serverUrl: string,
   path: string,
   options: RequestInit = {},
-  accessToken?: string
+  accessToken?: string,
+  retries = 2
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string; code?: string } }> {
   const base = normalizeServerUrl(serverUrl);
   const headers: Record<string, string> = {
@@ -102,22 +111,43 @@ export async function rawRequest<T>(
     headers.Authorization = `Bearer ${accessToken}`;
   }
 
-  let res: Response;
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
-  try {
-    res = await fetch(`${base}${path}`, {
-      ...options,
-      headers,
-      signal: options.signal ?? controller.signal,
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('Сервер не отвечает (таймаут 12 сек). Проверь, что бэкенд запущен и доступен.');
+  let res: Response | null = null;
+  let lastError: Error | null = null;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      res = await fetch(`${base}${path}`, {
+        ...options,
+        headers,
+        signal: options.signal ?? controller.signal,
+      });
+      if (isRetryableStatus(res.status) && attempt < retries && !options.signal?.aborted) {
+        await sleep(500 * Math.pow(2, attempt));
+        continue;
+      }
+      lastError = null;
+      break;
+    } catch (err) {
+      if (options.signal?.aborted) {
+        throw new Error('Запрос отменён.');
+      }
+      lastError =
+        err instanceof DOMException && err.name === 'AbortError'
+          ? new Error('Сервер не отвечает (таймаут 12 сек). Проверь, что бэкенд запущен и доступен.')
+          : new Error('Нет связи с сервером. Проверь адрес и интернет.');
+      if (attempt < retries) {
+        await sleep(500 * Math.pow(2, attempt));
+        continue;
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
     }
-    throw new Error('Нет связи с сервером. Проверь адрес и интернет.');
-  } finally {
-    window.clearTimeout(timeoutId);
+  }
+
+  if (!res) {
+    throw lastError ?? new Error('Нет связи с сервером. Проверь адрес и интернет.');
   }
 
   const text = await res.text();

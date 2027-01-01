@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../db';
+import { compressPostPhoto } from '../services/imageUtils';
 import type { Bike, DiagnosticPartType, DiagnosticRecord, DiagnosticStatus } from '../types';
 
 interface PhotoDiagnosticsProps {
@@ -180,19 +181,18 @@ export function PhotoDiagnostics({ bike, records }: PhotoDiagnosticsProps) {
     setModalOpen(true);
   };
 
-  const handlePhotoPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result === 'string') {
-        setPhotoDataUrl(reader.result);
-        const hint = await analyzeImageTone(reader.result);
-        setColorHint(hint);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const compressed = await compressPostPhoto(file, 1280, 0.8);
+      setPhotoDataUrl(compressed);
+      const hint = await analyzeImageTone(compressed);
+      setColorHint(hint);
+    } catch {
+      // ignore invalid image
+    }
   };
 
   const toggleSymptom = (id: string) => {

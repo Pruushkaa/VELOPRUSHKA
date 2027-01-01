@@ -17,8 +17,16 @@ export function resolveMediaUrl(serverUrl: string, pathOrUrl?: string | null): s
   return `${base}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
 }
 
+export function getPublicAppUrl(): string {
+  const envUrl = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+  if (apiUrl) return apiUrl.replace(/\/+$/, '');
+  return 'https://velo.kdnfx.space';
+}
+
 export function buildInviteUrl(inviteCode: string): string {
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://velo.kdnfx.space';
+  const origin = getPublicAppUrl();
   return `${origin}/invite/${encodeURIComponent(inviteCode)}`;
 }
 
