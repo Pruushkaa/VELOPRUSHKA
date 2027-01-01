@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Cog, Gauge, Timer, Wrench } from 'lucide-react';
+import { hapticLight, springSmooth, springSnappy, tapScale } from '../lib/motion';
 import { ExtraTools } from './tools/ExtraTools';
 import { GearsTool } from './tools/GearsTool';
 import { MechanicsTool } from './tools/MechanicsTool';
@@ -24,27 +26,51 @@ export function ToolsTab() {
           const Icon = tab.icon;
           const active = section === tab.id;
           return (
-            <button
+            <motion.button
               key={tab.id}
-              onClick={() => setSection(tab.id)}
-              className="h-10 rounded-xl text-[10px] font-extrabold flex flex-col items-center justify-center gap-0.5 transition"
+              whileTap={tapScale}
+              onClick={() => {
+                if (section !== tab.id) hapticLight();
+                setSection(tab.id);
+              }}
+              className="relative h-10 rounded-xl text-[10px] font-extrabold flex flex-col items-center justify-center gap-0.5 transition-colors"
               style={{
-                backgroundColor: active ? 'var(--vh-surface)' : 'transparent',
                 color: active ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
-                border: active ? '1px solid var(--vh-border)' : '1px solid transparent',
               }}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {tab.label}
-            </button>
+              {active && (
+                <motion.span
+                  layoutId="tools-tab-indicator"
+                  transition={springSnappy}
+                  className="absolute inset-0 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--vh-surface)',
+                    borderColor: 'var(--vh-border)',
+                  }}
+                />
+              )}
+              <Icon className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">{tab.label}</span>
+            </motion.button>
           );
         })}
       </div>
 
-      {section === 'pressure' && <PressureTool />}
-      {section === 'gears' && <GearsTool />}
-      {section === 'mechanics' && <MechanicsTool />}
-      {section === 'training' && <ExtraTools />}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={section}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={springSmooth}
+          style={{ willChange: 'transform, opacity' }}
+        >
+          {section === 'pressure' && <PressureTool />}
+          {section === 'gears' && <GearsTool />}
+          {section === 'mechanics' && <MechanicsTool />}
+          {section === 'training' && <ExtraTools />}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Bookmark, Gauge } from 'lucide-react';
+import { hapticLight, springSnappy, tapScale } from '../../lib/motion';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 import {
   calcTirePressure,
   loadSavedToolState,
@@ -103,13 +106,16 @@ export function PressureTool() {
             Переднее (~43%)
           </p>
           <div className="flex items-baseline justify-center gap-1 mt-1.5">
-            <span className="font-display text-4xl font-black tabular-nums leading-none" style={{ color: 'var(--vh-text)' }}>
-              {res.frontBar.toFixed(1)}
-            </span>
+            <AnimatedNumber
+              value={res.frontBar}
+              decimals={1}
+              className="font-display text-4xl font-black tabular-nums leading-none"
+              style={{ color: 'var(--vh-text)' }}
+            />
             <span className="text-xs font-bold" style={{ color: 'var(--vh-text-muted)' }}>bar</span>
           </div>
           <p className="text-sm font-extrabold tabular-nums mt-1" style={{ color: 'var(--vh-accent)' }}>
-            {res.frontPsi} PSI
+            <AnimatedNumber value={res.frontPsi} decimals={0} suffix=" PSI" />
           </p>
           <p className="text-[10px] tabular-nums mt-1" style={{ color: 'var(--vh-text-soft)' }}>
             нагрузка {res.frontLoadKg} кг
@@ -121,13 +127,16 @@ export function PressureTool() {
             Заднее (~57%)
           </p>
           <div className="flex items-baseline justify-center gap-1 mt-1.5">
-            <span className="font-display text-4xl font-black tabular-nums leading-none" style={{ color: 'var(--vh-text)' }}>
-              {res.rearBar.toFixed(1)}
-            </span>
+            <AnimatedNumber
+              value={res.rearBar}
+              decimals={1}
+              className="font-display text-4xl font-black tabular-nums leading-none"
+              style={{ color: 'var(--vh-text)' }}
+            />
             <span className="text-xs font-bold" style={{ color: 'var(--vh-text-muted)' }}>bar</span>
           </div>
           <p className="text-sm font-extrabold tabular-nums mt-1" style={{ color: 'var(--vh-accent)' }}>
-            {res.rearPsi} PSI
+            <AnimatedNumber value={res.rearPsi} decimals={0} suffix=" PSI" />
           </p>
           <p className="text-[10px] tabular-nums mt-1" style={{ color: 'var(--vh-text-soft)' }}>
             нагрузка {res.rearLoadKg} кг
@@ -202,22 +211,32 @@ export function PressureTool() {
           <label className="text-[11px] font-semibold block mb-1.5" style={{ color: 'var(--vh-text-muted)' }}>
             Диаметр колеса
           </label>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl vh-surface-alt">
             {(['26', '27.5', '700c', '29'] as WheelDiameter[]).map((d) => {
               const active = state.diameter === d;
               return (
-                <button
+                <motion.button
                   key={d}
-                  onClick={() => update({ diameter: d })}
-                  className="h-9 rounded-xl text-[11px] font-bold border transition"
+                  whileTap={tapScale}
+                  onClick={() => {
+                    if (state.diameter !== d) hapticLight();
+                    update({ diameter: d });
+                  }}
+                  className="relative h-9 rounded-xl text-[11px] font-bold transition-colors"
                   style={{
-                    backgroundColor: active ? 'var(--vh-accent)' : 'var(--vh-surface-alt)',
-                    borderColor: active ? 'var(--vh-accent)' : 'var(--vh-border)',
                     color: active ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
                   }}
                 >
-                  {WHEEL_LABELS[d]}
-                </button>
+                  {active && (
+                    <motion.span
+                      layoutId="pressure-wheel-indicator"
+                      transition={springSnappy}
+                      className="absolute inset-0 rounded-xl"
+                      style={{ backgroundColor: 'var(--vh-accent)' }}
+                    />
+                  )}
+                  <span className="relative z-10">{WHEEL_LABELS[d]}</span>
+                </motion.button>
               );
             })}
           </div>
@@ -228,7 +247,7 @@ export function PressureTool() {
           <label className="text-[11px] font-semibold block mb-1.5" style={{ color: 'var(--vh-text-muted)' }}>
             Тип установки
           </label>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl vh-surface-alt">
             {(
               [
                 { id: 'tubes', label: 'Камерная (бутил/ТПУ)' },
@@ -237,18 +256,31 @@ export function PressureTool() {
             ).map((s) => {
               const active = state.setup === s.id;
               return (
-                <button
+                <motion.button
                   key={s.id}
-                  onClick={() => update({ setup: s.id })}
-                  className="h-9 rounded-xl text-[11px] font-bold border transition"
+                  whileTap={tapScale}
+                  onClick={() => {
+                    if (state.setup !== s.id) hapticLight();
+                    update({ setup: s.id });
+                  }}
+                  className="relative h-9 rounded-xl text-[11px] font-bold transition-colors"
                   style={{
-                    backgroundColor: active ? 'var(--vh-accent-soft)' : 'var(--vh-surface-alt)',
-                    borderColor: active ? 'var(--vh-accent)' : 'var(--vh-border)',
                     color: active ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
                   }}
                 >
-                  {s.label}
-                </button>
+                  {active && (
+                    <motion.span
+                      layoutId="pressure-setup-indicator"
+                      transition={springSnappy}
+                      className="absolute inset-0 rounded-xl border"
+                      style={{
+                        backgroundColor: 'var(--vh-surface)',
+                        borderColor: 'var(--vh-accent-border)',
+                      }}
+                    />
+                  )}
+                  <span className="relative z-10">{s.label}</span>
+                </motion.button>
               );
             })}
           </div>
@@ -287,9 +319,13 @@ export function PressureTool() {
           </div>
         </div>
 
-        <button
-          onClick={handleSaveProfile}
-          className="w-full h-11 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition active:scale-[0.98]"
+        <motion.button
+          whileTap={tapScale}
+          onClick={() => {
+            hapticLight();
+            handleSaveProfile();
+          }}
+          className="w-full h-11 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition"
           style={{
             backgroundColor: 'var(--vh-accent)',
             color: 'var(--vh-accent-fg)',
@@ -297,7 +333,7 @@ export function PressureTool() {
         >
           <Gauge className="w-4 h-4" />
           {savedNotice || 'Сохранить мой профиль'}
-        </button>
+        </motion.button>
       </div>
     </div>
   );

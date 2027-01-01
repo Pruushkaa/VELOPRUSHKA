@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   Bell,
@@ -17,8 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { db, exportBackup, importBackup } from '../db';
+import { hapticLight } from '../lib/motion';
 import { THEME_LIST } from '../themes';
 import type { AppSettings, AuthSession, BackupData, DesignTheme, ThermalPreference } from '../types';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface SettingsModalProps {
   open: boolean;
@@ -111,26 +112,8 @@ export function SettingsModal({
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-          />
-
-          <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 safe-pb shadow-2xl max-h-[88vh] overflow-y-auto"
-            style={{ backgroundColor: 'var(--vh-surface)', border: '1px solid var(--vh-border)' }}
-          >
-            <div className="flex items-center justify-between mb-5">
+    <BottomSheet open={open} onClose={onClose}>
+      <div className="flex items-center justify-between mb-5">
               <div>
                 <h2 className="font-display text-2xl font-semibold" style={{ color: 'var(--vh-text)' }}>
                   Настройки
@@ -197,7 +180,10 @@ export function SettingsModal({
                     return (
                       <button
                         key={t.id}
-                        onClick={() => onChangeTheme(t.id)}
+                        onClick={() => {
+                          hapticLight();
+                          onChangeTheme(t.id);
+                        }}
                         className="w-full p-3 rounded-xl border flex items-center justify-between transition text-left"
                         style={{
                           backgroundColor: 'var(--vh-surface)',
@@ -466,9 +452,6 @@ export function SettingsModal({
                 VELOPRUSHKA v{appVersion}
               </p>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    </BottomSheet>
   );
 }

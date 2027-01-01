@@ -52,6 +52,8 @@ import type {
 } from '../types';
 import { LiveMap, type LatLngPoint } from './LiveMap';
 import { RideDetailModal } from './RideDetailModal';
+import { AnimatedNumber } from './ui/AnimatedNumber';
+import { hapticMedium } from '../lib/motion';
 
 const ACTIVE_TRACK_DRAFT_KEY = 'veloprushka_active_track_draft_v1';
 
@@ -980,9 +982,13 @@ export function LiveRideHUD({
                 Скорость
               </p>
               <div className="flex items-baseline justify-center gap-2">
-                <span className="font-display text-7xl font-black tabular-nums leading-none tracking-tighter">
-                  {speedKmh.toFixed(1)}
-                </span>
+                <AnimatedNumber
+                  value={speedKmh}
+                  decimals={1}
+                  stiffness={220}
+                  damping={28}
+                  className="font-display text-7xl font-black tabular-nums leading-none tracking-tighter"
+                />
                 <span className="text-sm font-medium" style={{ color: 'var(--vh-text-muted)' }}>
                   км/ч
                 </span>
@@ -1213,6 +1219,7 @@ export function LiveRideHUD({
 
                 <button
                   onClick={() => {
+                    hapticMedium();
                     setSavedMsg('');
                     setRunning((r) => !r);
                   }}

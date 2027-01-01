@@ -198,3 +198,50 @@ input[type='range'].velo-slider::-moz-range-thumb {
   border: 3px solid var(--vh-accent);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
 }
+
+/* GPU-composited shimmer skeleton (transform only, 60-120 FPS in WebView) */
+@keyframes vh-shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.vh-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--vh-surface-alt);
+  border: 1px solid var(--vh-border);
+}
+
+.vh-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    transparent 100%
+  );
+  animation: vh-shimmer-sweep 1.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+[data-theme="heritage"] .vh-shimmer::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vh-shimmer::after {
+    animation: none;
+  }
+}

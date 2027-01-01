@@ -4,7 +4,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { BottomNav } from './components/BottomNav';
 import { Header } from './components/Header';
 import { RideTab } from './components/RideTab';
+import { TabShimmerSkeleton } from './components/ui/ShimmerSkeleton';
 import { db, seedDatabaseIfNeeded } from './db';
+import { hapticMedium, springSmooth } from './lib/motion';
 
 // Lazy-load heavy tabs and modals so the home screen ("Выезд") renders immediately
 const GarageTab = lazy(() =>
@@ -38,19 +40,13 @@ const UpdateModal = lazy(() =>
   import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal }))
 );
 
-function TabSkeleton() {
-  return (
-    <div className="space-y-3 animate-pulse" aria-busy="true" aria-label="Загрузка раздела">
-      <div className="vh-card h-12 rounded-2xl" />
-      <div className="vh-card h-44 rounded-3xl" />
-      <div className="grid grid-cols-2 gap-3">
-        <div className="vh-card h-24 rounded-2xl" />
-        <div className="vh-card h-24 rounded-2xl" />
-      </div>
-      <div className="vh-card h-28 rounded-2xl" />
-    </div>
-  );
-}
+const TAB_ORDER: Record<TabId, number> = {
+  ride: 0,
+  garage: 1,
+  map: 2,
+  tools: 3,
+  social: 4,
+};
 import { fetchCurrentUser, loadAuthSession, pushSyncData } from './services/auth';
 import { getCurrentLocationSafe } from './services/location';
 import { clearPendingRides, getPendingRides } from './services/offlineQueue';
@@ -397,7 +393,9 @@ export default function App() {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            transition={springSmooth}
+            data-tab-index={TAB_ORDER[activeTab]}
+            style={{ willChange: 'transform, opacity' }}
           >
             {activeTab === 'ride' && (
               <RideTab
@@ -407,11 +405,14 @@ export default function App() {
                 chainLube={chainLube}
                 lastRide={rides[0]}
                 isRecordingRide={liveHudOpen}
-                onStartLiveRide={() => setLiveHudOpen(true)}
+                onStartLiveRide={() => {
+                  hapticMedium();
+                  setLiveHudOpen(true);
+                }}
               />
             )}
             {activeTab === 'garage' && (
-              <Suspense fallback={<TabSkeleton />}>
+              <Suspense fallback={<TabShimmerSkeleton />}>
                 <GarageTab
                   bikes={bikes}
                   bike={activeBike}
@@ -428,12 +429,15 @@ export default function App() {
               </Suspense>
             )}
             {activeTab === 'map' && (
-              <Suspense fallback={<TabSkeleton />}>
+              <Suspense fallback={<TabShimmerSkeleton />}>
                 <MapTab
                   theme={activeTheme}
                   bike={activeBike}
                   location={settings?.location}
-                  onOpenLiveHUD={() => setLiveHudOpen(true)}
+                  onOpenLiveHUD={() => {
+                    hapticMedium();
+                    setLiveHudOpen(true);
+                  }}
                   isSignedIn={Boolean(authSession)}
                   serverUrl={authSession?.serverUrl}
                   liveFriends={liveFriends}
@@ -449,12 +453,12 @@ export default function App() {
               </Suspense>
             )}
             {activeTab === 'tools' && (
-              <Suspense fallback={<TabSkeleton />}>
+              <Suspense fallback={<TabShimmerSkeleton />}>
                 <ToolsTab />
               </Suspense>
             )}
             {activeTab === 'social' && (
-              <Suspense fallback={<TabSkeleton />}>
+              <Suspense fallback={<TabShimmerSkeleton />}>
                 <SocialHub
                   session={authSession}
                   onSessionChange={setAuthSession}
@@ -544,7 +548,7 @@ export default function App() {
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            transition={{ duration: 0.2 }}
+            transition={springSmooth}
             className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] w-[calc(100%-2rem)] max-w-sm rounded-2xl px-4 py-3 text-xs font-medium shadow-xl border"
             style={{
               backgroundColor: 'var(--vh-surface)',

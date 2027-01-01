@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Apple, Pause, Play, RotateCcw, Ruler, Timer, Volume2, VolumeX } from 'lucide-react';
+import { hapticLight, hapticMedium, springSnappy, tapScale } from '../../lib/motion';
 import { loadSavedToolState, saveToolState } from '../../services/tools';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 
 function playBeep(freq = 880, durationMs = 160) {
   try {
@@ -231,8 +234,10 @@ export function ExtraTools() {
           >
             <RotateCcw className="w-4 h-4" />
           </button>
-          <button
+          <motion.button
+            whileTap={tapScale}
             onClick={() => {
+              hapticMedium();
               if (phase === 'done') resetTimer();
               if (!running && soundOn) playBeep(880, 120);
               setRunning((r) => !r);
@@ -249,7 +254,7 @@ export function ExtraTools() {
                 <Play className="w-4 h-4 fill-current" /> Старт
               </>
             )}
-          </button>
+          </motion.button>
         </div>
       </div>
 
@@ -292,27 +297,43 @@ export function ExtraTools() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl vh-surface-alt">
           {(
             [
               { id: 'easy', label: 'Легко' },
               { id: 'tempo', label: 'Темп' },
               { id: 'race', label: 'Интенсив' },
             ] as const
-          ).map((i) => (
-            <button
-              key={i.id}
-              onClick={() => setFuel({ ...fuel, intensity: i.id })}
-              className="h-8 rounded-xl text-[11px] font-bold border"
-              style={{
-                backgroundColor: fuel.intensity === i.id ? 'var(--vh-ok-soft)' : 'var(--vh-surface-alt)',
-                borderColor: fuel.intensity === i.id ? 'var(--vh-ok)' : 'var(--vh-border)',
-                color: fuel.intensity === i.id ? 'var(--vh-ok)' : 'var(--vh-text-muted)',
-              }}
-            >
-              {i.label}
-            </button>
-          ))}
+          ).map((i) => {
+            const active = fuel.intensity === i.id;
+            return (
+              <motion.button
+                key={i.id}
+                whileTap={tapScale}
+                onClick={() => {
+                  if (fuel.intensity !== i.id) hapticLight();
+                  setFuel({ ...fuel, intensity: i.id });
+                }}
+                className="relative h-8 rounded-xl text-[11px] font-bold transition-colors"
+                style={{
+                  color: active ? 'var(--vh-ok)' : 'var(--vh-text-muted)',
+                }}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="fuel-intensity-indicator"
+                    transition={springSnappy}
+                    className="absolute inset-0 rounded-xl border"
+                    style={{
+                      backgroundColor: 'var(--vh-surface)',
+                      borderColor: 'var(--vh-ok)',
+                    }}
+                  />
+                )}
+                <span className="relative z-10">{i.label}</span>
+              </motion.button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -321,7 +342,8 @@ export function ExtraTools() {
               Вода ({mlPerHour} мл/ч)
             </p>
             <p className="font-display text-2xl font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-text)' }}>
-              {totalMl} <span className="text-[11px] font-sans">мл</span>
+              <AnimatedNumber value={totalMl} decimals={0} />{' '}
+              <span className="text-[11px] font-sans">мл</span>
             </p>
             <p className="text-[10px] font-bold" style={{ color: 'var(--vh-ok)' }}>
               ≈ {bottles} фляг (0.6 л)
@@ -332,7 +354,8 @@ export function ExtraTools() {
               Углеводы ({carbsPerHour} г/ч)
             </p>
             <p className="font-display text-2xl font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-accent)' }}>
-              {totalCarbs} <span className="text-[11px] font-sans">г</span>
+              <AnimatedNumber value={totalCarbs} decimals={0} />{' '}
+              <span className="text-[11px] font-sans">г</span>
             </p>
             <p className="text-[10px]" style={{ color: 'var(--vh-text-soft)' }}>
               гели / батончики / изотоник
@@ -349,7 +372,8 @@ export function ExtraTools() {
             Посадка (высота седла)
           </h3>
           <span className="font-display text-2xl font-black tabular-nums" style={{ color: 'var(--vh-accent)' }}>
-            {saddleHeightCm} <span className="text-[11px] font-sans font-bold">см</span>
+            <AnimatedNumber value={parseFloat(saddleHeightCm)} decimals={1} />{' '}
+            <span className="text-[11px] font-sans font-bold">см</span>
           </span>
         </div>
 

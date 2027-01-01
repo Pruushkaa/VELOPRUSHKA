@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { AlertTriangle } from 'lucide-react';
+import { hapticLight, springSnappy, staggerContainer, staggerItem, tapScale } from '../../lib/motion';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
 import {
   calcWheelCircumferenceMm,
   CASSETTE_PRESETS,
@@ -83,7 +86,7 @@ export function GearsTool() {
             Диапазон
           </p>
           <p className="font-display text-2xl font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-accent)' }}>
-            {rangePct}%
+            <AnimatedNumber value={rangePct} decimals={0} suffix="%" />
           </p>
         </div>
         <div className="vh-card p-3 text-center">
@@ -99,7 +102,8 @@ export function GearsTool() {
             Макс. @ {state.cadence}
           </p>
           <p className="font-display text-2xl font-black tabular-nums mt-0.5" style={{ color: 'var(--vh-ok)' }}>
-            {maxSpeed.toFixed(0)} <span className="text-[10px] font-sans">км/ч</span>
+            <AnimatedNumber value={maxSpeed} decimals={0} />{' '}
+            <span className="text-[10px] font-sans">км/ч</span>
           </p>
         </div>
       </div>
@@ -137,21 +141,34 @@ export function GearsTool() {
           <label className="text-[11px] font-semibold block" style={{ color: 'var(--vh-text-muted)' }}>
             Система спереди
           </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['1x', '2x', '3x'] as DrivetrainMode[]).map((m) => (
-              <button
-                key={m}
-                onClick={() => handleModeChange(m)}
-                className="h-9 rounded-xl text-xs font-extrabold border transition"
-                style={{
-                  backgroundColor: state.mode === m ? 'var(--vh-accent)' : 'var(--vh-surface-alt)',
-                  borderColor: state.mode === m ? 'var(--vh-accent)' : 'var(--vh-border)',
-                  color: state.mode === m ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
-                }}
-              >
-                {m}
-              </button>
-            ))}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl vh-surface-alt">
+            {(['1x', '2x', '3x'] as DrivetrainMode[]).map((m) => {
+              const active = state.mode === m;
+              return (
+                <motion.button
+                  key={m}
+                  whileTap={tapScale}
+                  onClick={() => {
+                    if (state.mode !== m) hapticLight();
+                    handleModeChange(m);
+                  }}
+                  className="relative h-9 rounded-xl text-xs font-extrabold transition-colors"
+                  style={{
+                    color: active ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
+                  }}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="gears-mode-indicator"
+                      transition={springSnappy}
+                      className="absolute inset-0 rounded-xl"
+                      style={{ backgroundColor: 'var(--vh-accent)' }}
+                    />
+                  )}
+                  <span className="relative z-10">{m}</span>
+                </motion.button>
+              );
+            })}
           </div>
           <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
             {CHAINRING_PRESETS[state.mode].map((pr) => (
@@ -239,32 +256,55 @@ export function GearsTool() {
 
       {/* Filter by Front Ring */}
       {frontTeeth.length > 1 && (
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-          <button
-            onClick={() => setActiveFrontIdx('all')}
-            className="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 border"
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-full vh-surface-alt w-fit max-w-full">
+          <motion.button
+            whileTap={tapScale}
+            onClick={() => {
+              if (activeFrontIdx !== 'all') hapticLight();
+              setActiveFrontIdx('all');
+            }}
+            className="relative px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition-colors"
             style={{
-              backgroundColor: activeFrontIdx === 'all' ? 'var(--vh-accent)' : 'var(--vh-surface)',
-              borderColor: activeFrontIdx === 'all' ? 'var(--vh-accent)' : 'var(--vh-border)',
               color: activeFrontIdx === 'all' ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
             }}
           >
-            Все звёзды
-          </button>
-          {frontTeeth.map((f, fi) => (
-            <button
-              key={f}
-              onClick={() => setActiveFrontIdx(fi)}
-              className="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 border tabular-nums"
-              style={{
-                backgroundColor: activeFrontIdx === fi ? 'var(--vh-accent)' : 'var(--vh-surface)',
-                borderColor: activeFrontIdx === fi ? 'var(--vh-accent)' : 'var(--vh-border)',
-                color: activeFrontIdx === fi ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
-              }}
-            >
-              {f}T
-            </button>
-          ))}
+            {activeFrontIdx === 'all' && (
+              <motion.span
+                layoutId="gears-ring-indicator"
+                transition={springSnappy}
+                className="absolute inset-0 rounded-full"
+                style={{ backgroundColor: 'var(--vh-accent)' }}
+              />
+            )}
+            <span className="relative z-10">Все звёзды</span>
+          </motion.button>
+          {frontTeeth.map((f, fi) => {
+            const active = activeFrontIdx === fi;
+            return (
+              <motion.button
+                key={f}
+                whileTap={tapScale}
+                onClick={() => {
+                  if (activeFrontIdx !== fi) hapticLight();
+                  setActiveFrontIdx(fi);
+                }}
+                className="relative px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 tabular-nums transition-colors"
+                style={{
+                  color: active ? 'var(--vh-accent-fg)' : 'var(--vh-text-muted)',
+                }}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="gears-ring-indicator"
+                    transition={springSnappy}
+                    className="absolute inset-0 rounded-full"
+                    style={{ backgroundColor: 'var(--vh-accent)' }}
+                  />
+                )}
+                <span className="relative z-10">{f}T</span>
+              </motion.button>
+            );
+          })}
         </div>
       )}
 
@@ -280,7 +320,14 @@ export function GearsTool() {
           <span className="col-span-3 text-right">Км/ч</span>
         </div>
 
-        <div className="divide-y" style={{ borderColor: 'var(--vh-border)' }}>
+        <motion.div
+          key={String(activeFrontIdx)}
+          variants={staggerContainer}
+          initial="hidden"
+          animate="visible"
+          className="divide-y"
+          style={{ borderColor: 'var(--vh-border)' }}
+        >
           {frontTeeth.map((front, fi) => {
             if (activeFrontIdx !== 'all' && activeFrontIdx !== fi) return null;
             return rearTeeth.map((rear, ri) => {
@@ -291,8 +338,9 @@ export function GearsTool() {
               const barPct = Math.min(100, Math.round((ratio / maxRatio) * 100));
 
               return (
-                <div
+                <motion.div
                   key={`${front}-${rear}`}
+                  variants={staggerItem}
                   className="relative px-3 py-2 grid grid-cols-12 items-center text-xs tabular-nums"
                   style={{
                     backgroundColor: cross ? 'var(--vh-warn-soft)' : 'transparent',
@@ -331,11 +379,11 @@ export function GearsTool() {
                   >
                     {speedKmh.toFixed(1)}
                   </span>
-                </div>
+                </motion.div>
               );
             });
           })}
-        </div>
+        </motion.div>
 
         {frontTeeth.length > 1 && (
           <div

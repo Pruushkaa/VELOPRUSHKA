@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   type AppUpdateInfo,
   type DownloadProgress,
 } from '../services/updater';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface UpdateModalProps {
   open: boolean;
@@ -138,28 +139,12 @@ export function UpdateModal({
     progress.totalBytes > 0 ? progress.totalBytes : update.apkSizeBytes;
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={phase === 'downloading' ? undefined : handleLater}
-            className="absolute inset-0 bg-black/55 backdrop-blur-sm"
-          />
-
-          <motion.div
-            initial={{ y: '100%', opacity: 0.9 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: '100%', opacity: 0.9 }}
-            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 safe-pb shadow-2xl max-h-[88vh] overflow-y-auto"
-            style={{
-              backgroundColor: 'var(--vh-surface)',
-              border: '1px solid var(--vh-border)',
-            }}
-          >
+    <BottomSheet
+      open={open}
+      onClose={handleLater}
+      dismissible={phase !== 'downloading'}
+      zIndexClass="z-[70]"
+    >
             {/* Header */}
             <div className="flex items-start justify-between gap-3 mb-4">
               <div className="flex items-center gap-3 min-w-0">
@@ -237,11 +222,11 @@ export function UpdateModal({
                   style={{ backgroundColor: 'var(--vh-border)' }}
                 >
                   <motion.div
-                    className="h-full rounded-full"
+                    className="h-full w-full rounded-full origin-left"
                     style={{ backgroundColor: 'var(--vh-accent)' }}
-                    initial={{ width: 0 }}
-                    animate={{ width: `${Math.max(2, Math.min(100, progress.percent))}%` }}
-                    transition={{ ease: 'easeOut', duration: 0.15 }}
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: Math.max(0.02, Math.min(1, progress.percent / 100)) }}
+                    transition={{ ease: 'easeOut', duration: 0.18 }}
                   />
                 </div>
                 <p
@@ -416,9 +401,6 @@ export function UpdateModal({
                 </>
               )}
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    </BottomSheet>
   );
 }

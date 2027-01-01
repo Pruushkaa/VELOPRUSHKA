@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { Crosshair, MapPin, Play, Search, X } from 'lucide-react';
 import { db, resetChecklist } from '../db';
+import { hapticLight, hapticMedium, hapticSuccess, tapScale } from '../lib/motion';
 import { getGearRecommendation } from '../services/gear';
 import { getCurrentLocationSafe } from '../services/location';
 import { fetchWeather, findBestRideWindow, searchCities } from '../services/weather';
@@ -18,6 +19,7 @@ import type {
 } from '../types';
 import { BentoRideView, CockpitRideView, PosterRideView } from './RideVariants';
 import { SmartRideAlerts } from './SmartRideAlerts';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface RideTabProps {
   settings?: AppSettings;
@@ -143,13 +145,21 @@ export function RideTab({
   };
 
   const handleThermalChange = async (val: number) => {
+    hapticLight();
     const next = NUM_TO_THERMAL[val] ?? 'normal';
     await db.settings.update('default', { thermalPref: next });
   };
 
   const toggleChecklist = async (item: ChecklistItem) => {
     if (!item.id) return;
-    await db.checklist.update(item.id, { checked: !item.checked });
+    const nextChecked = !item.checked;
+    const nextCount = checklist.filter((c) => (c.id === item.id ? nextChecked : c.checked)).length;
+    if (nextChecked && nextCount === checklist.length && checklist.length > 0) {
+      hapticSuccess();
+    } else {
+      hapticLight();
+    }
+    await db.checklist.update(item.id, { checked: nextChecked });
   };
 
   const bestWindow = useMemo(
@@ -209,9 +219,13 @@ export function RideTab({
       )}
 
       {/* Obvious primary Start Ride button right on home screen */}
-      <button
-        onClick={onStartLiveRide}
-        className="w-full h-14 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 active:scale-[0.98] transition"
+      <motion.button
+        whileTap={tapScale}
+        onClick={() => {
+          hapticMedium();
+          onStartLiveRide();
+        }}
+        className="w-full h-14 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 transition"
         style={{
           backgroundColor: 'var(--vh-accent)',
           color: 'var(--vh-accent-fg)',
@@ -220,7 +234,7 @@ export function RideTab({
       >
         <Play className="w-5 h-5 fill-current" />
         Начать поездку
-      </button>
+      </motion.button>
 
       <SmartRideAlerts weather={weather} chainLube={chainLube} lastRide={lastRide} />
 
@@ -228,28 +242,12 @@ export function RideTab({
       {theme === 'heritage' && <CockpitRideView {...viewProps} />}
       {theme === 'nordic' && <BentoRideView {...viewProps} />}
 
-      {/* Shared City Selector Modal */}
-      <AnimatePresence>
-        {cityModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setCityModalOpen(false)}
-              className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-              className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 safe-pb shadow-2xl max-h-[80vh] flex flex-col"
-              style={{
-                backgroundColor: 'var(--vh-surface)',
-                border: '1px solid var(--vh-border)',
-              }}
-            >
+      {/* Shared City Selector Bottom Sheet */}
+      <BottomSheet
+        open={cityModalOpen}
+        onClose={() => setCityModalOpen(false)}
+        className="max-h-[80vh] flex flex-col"
+      >
               <div className="flex items-center justify-between mb-4">
                 <h2 className="font-display text-xl font-extrabold" style={{ color: 'var(--vh-text)' }}>
                   Выбор локации
@@ -322,10 +320,7 @@ export function RideTab({
                   </button>
                 ))}
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      </BottomSheet>
     </div>
   );
 }

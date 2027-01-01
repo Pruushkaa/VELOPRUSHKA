@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { addRideTransaction, db } from '../db';
+import { hapticLight, hapticMedium, springSmooth, springSnappy, tapScale } from '../lib/motion';
 import {
   buildElevationSvgPath,
   cleanSpoofedTrack,
@@ -228,9 +230,13 @@ export function MapTab({
   return (
     <div className="space-y-4">
       {/* Primary Start Ride Button (Samsung Health simplicity) */}
-      <button
-        onClick={onOpenLiveHUD}
-        className="w-full h-14 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 active:scale-[0.98] transition"
+      <motion.button
+        whileTap={tapScale}
+        onClick={() => {
+          hapticMedium();
+          onOpenLiveHUD();
+        }}
+        className="w-full h-14 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 transition"
         style={{
           backgroundColor: 'var(--vh-accent)',
           color: 'var(--vh-accent-fg)',
@@ -239,7 +245,7 @@ export function MapTab({
       >
         <Play className="w-5 h-5 fill-current" />
         Начать поездку (GPS)
-      </button>
+      </motion.button>
 
       {/* Clean Single-Purpose Mode Switcher — one map at a time */}
       <div className="grid grid-cols-4 gap-1 vh-surface-alt p-1 rounded-2xl">
@@ -253,18 +259,31 @@ export function MapTab({
         ).map((tab) => {
           const active = mode === tab.id;
           return (
-            <button
+            <motion.button
               key={tab.id}
-              onClick={() => setMode(tab.id)}
-              className="h-10 rounded-xl text-[11px] font-extrabold transition"
+              whileTap={tapScale}
+              onClick={() => {
+                if (mode !== tab.id) hapticLight();
+                setMode(tab.id);
+              }}
+              className="relative h-10 rounded-xl text-[11px] font-extrabold transition-colors"
               style={{
-                backgroundColor: active ? 'var(--vh-surface)' : 'transparent',
                 color: active ? 'var(--vh-accent)' : 'var(--vh-text-muted)',
-                border: active ? '1px solid var(--vh-border)' : '1px solid transparent',
               }}
             >
-              {tab.label}
-            </button>
+              {active && (
+                <motion.span
+                  layoutId="map-mode-indicator"
+                  transition={springSnappy}
+                  className="absolute inset-0 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--vh-surface)',
+                    borderColor: 'var(--vh-border)',
+                  }}
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
+            </motion.button>
           );
         })}
       </div>
@@ -302,6 +321,15 @@ export function MapTab({
       )}
 
       {/* Mode 1: Interactive A -> B Route Planner (+ Live Friends Layer) */}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={mode}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={springSmooth}
+          style={{ willChange: 'transform, opacity' }}
+        >
       {mode === 'route' && (
         <RoutePlanner
           theme={theme}
@@ -689,6 +717,8 @@ export function MapTab({
       )}
       </>
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

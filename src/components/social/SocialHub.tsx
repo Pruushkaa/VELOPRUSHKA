@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   MessageSquare,
   Newspaper,
@@ -7,6 +8,8 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { hapticLight, springSmooth, springSnappy, staggerContainer, staggerItem, tapScale } from '../../lib/motion';
+import { FeedShimmerSkeleton } from '../ui/ShimmerSkeleton';
 import { getSavedServerUrl } from '../../services/auth';
 import {
   enqueuePendingPost,
@@ -613,10 +616,12 @@ export function SocialHub({
             const Icon = tab.icon;
             const active = hubTab === tab.id;
             return (
-              <button
+              <motion.button
                 key={tab.id}
                 type="button"
+                whileTap={tapScale}
                 onClick={() => {
+                  if (hubTab !== tab.id) hapticLight();
                   if (tab.id === 'profile') {
                     setViewingUserId(null);
                   }
@@ -625,23 +630,36 @@ export function SocialHub({
                   }
                   setHubTab(tab.id);
                 }}
-                className="py-2 rounded-xl text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition relative"
+                className="py-2 rounded-xl text-[10px] font-semibold flex flex-col items-center justify-center gap-0.5 transition-colors relative"
                 style={{
-                  backgroundColor: active ? 'var(--vh-surface)' : 'transparent',
                   color: active ? 'var(--vh-text)' : 'var(--vh-text-muted)',
                 }}
               >
-                <Icon className="w-3.5 h-3.5" style={{ color: active ? 'var(--vh-accent)' : undefined }} />
-                <span>{tab.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="social-hub-tab-indicator"
+                    transition={springSnappy}
+                    className="absolute inset-0 rounded-xl border"
+                    style={{
+                      backgroundColor: 'var(--vh-surface)',
+                      borderColor: 'var(--vh-border)',
+                    }}
+                  />
+                )}
+                <Icon className="w-3.5 h-3.5 relative z-10" style={{ color: active ? 'var(--vh-accent)' : undefined }} />
+                <span className="relative z-10">{tab.label}</span>
                 {'badge' in tab && tab.badge > 0 && (
-                  <span
-                    className="absolute top-1 right-1.5 min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-bold tabular-nums flex items-center justify-center"
+                  <motion.span
+                    initial={{ scale: 0.7 }}
+                    animate={{ scale: 1 }}
+                    transition={springSnappy}
+                    className="absolute top-1 right-1.5 min-w-[14px] h-[14px] px-1 rounded-full text-[9px] font-bold tabular-nums flex items-center justify-center z-20"
                     style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
                   >
                     {tab.badge}
-                  </span>
+                  </motion.span>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </div>
@@ -673,10 +691,20 @@ export function SocialHub({
       )}
 
       {/* FEED */}
+      <AnimatePresence mode="wait">
       {hubTab === 'feed' && (
-        <div className="space-y-3">
+        <motion.div
+          key="social-feed"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={springSmooth}
+          className="space-y-3"
+        >
           <PostComposer serverUrl={session.serverUrl} onSubmit={handleCreatePost} />
-          {feedPosts.length === 0 ? (
+          {loading && feedPosts.length === 0 ? (
+            <FeedShimmerSkeleton />
+          ) : feedPosts.length === 0 ? (
             <div className="vh-card p-6 text-center text-xs space-y-1.5" style={{ color: 'var(--vh-text-muted)' }}>
               <p className="font-semibold" style={{ color: 'var(--vh-text)' }}>
                 Лента пока пуста
@@ -684,35 +712,46 @@ export function SocialHub({
               <p>Добавь друзей или опубликуй первый пост выше.</p>
             </div>
           ) : (
-            <>
+            <motion.div
+              variants={staggerContainer}
+              initial="hidden"
+              animate="visible"
+              className="space-y-3"
+            >
               {feedPosts.slice(0, visibleFeedCount).map((post) => (
-                <PostCard
-                  key={post.id}
-                  serverUrl={session.serverUrl}
-                  post={post}
-                  onOpenAuthor={handleOpenProfile}
-                  onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
-                  onToggleLike={handleToggleLike}
-                  onAddComment={handleAddComment}
-                  onDeleteComment={handleDeleteComment}
-                  onEditPost={handleEditPost}
-                  onDeletePost={handleDeletePost}
-                />
+                <motion.div key={post.id} variants={staggerItem}>
+                  <PostCard
+                    serverUrl={session.serverUrl}
+                    post={post}
+                    onOpenAuthor={handleOpenProfile}
+                    onOpenLightbox={(photos, index) => setLightbox({ photos, index })}
+                    onToggleLike={handleToggleLike}
+                    onAddComment={handleAddComment}
+                    onDeleteComment={handleDeleteComment}
+                    onEditPost={handleEditPost}
+                    onDeletePost={handleDeletePost}
+                  />
+                </motion.div>
               ))}
               {feedPosts.length > visibleFeedCount && (
-                <button
+                <motion.button
                   type="button"
-                  onClick={() => setVisibleFeedCount((n) => n + 12)}
+                  whileTap={tapScale}
+                  onClick={() => {
+                    hapticLight();
+                    setVisibleFeedCount((n) => n + 12);
+                  }}
                   className="w-full h-11 rounded-2xl vh-surface-alt text-xs font-semibold transition"
                   style={{ color: 'var(--vh-text-muted)' }}
                 >
                   Показать ещё ({feedPosts.length - visibleFeedCount})
-                </button>
+                </motion.button>
               )}
-            </>
+            </motion.div>
           )}
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* FRIENDS */}
       {hubTab === 'friends' && (

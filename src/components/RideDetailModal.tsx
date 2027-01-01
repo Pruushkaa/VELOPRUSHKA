@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
   CheckCircle2,
@@ -12,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { CONDITION_LABELS } from '../db';
+import { hapticLight } from '../lib/motion';
 import { formatDuration } from '../services/gpx';
 import {
   buildSeriesSvgPath,
@@ -22,6 +22,7 @@ import {
 import { generateRideCardDataUrl, shareRideCardPng } from '../services/shareCard';
 import { THEMES } from '../themes';
 import type { Bike, DesignTheme, Ride } from '../types';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface RideDetailModalProps {
   open: boolean;
@@ -181,25 +182,14 @@ export function RideDetailModal({
   const cond = ride ? CONDITION_LABELS[ride.condition] : null;
 
   return (
-    <AnimatePresence>
-      {open && ride && (
-        <div className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-          />
-
-          <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 safe-pb shadow-2xl max-h-[90vh] overflow-y-auto space-y-4"
-            style={{ backgroundColor: 'var(--vh-surface)', border: '1px solid var(--vh-border)' }}
-          >
+    <BottomSheet
+      open={Boolean(open && ride)}
+      onClose={onClose}
+      zIndexClass="z-[1100]"
+      className="space-y-4"
+    >
+      {ride && (
+        <>
             {/* Header */}
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -479,7 +469,10 @@ export function RideDetailModal({
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setShowCardBuilder((v) => !v)}
+                onClick={() => {
+                  hapticLight();
+                  setShowCardBuilder((v) => !v);
+                }}
                 className="flex-1 h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 transition active:scale-[0.98]"
                 style={{
                   backgroundColor: 'var(--vh-accent)',
@@ -505,9 +498,8 @@ export function RideDetailModal({
                 </button>
               )}
             </div>
-          </motion.div>
-        </div>
+        </>
       )}
-    </AnimatePresence>
+    </BottomSheet>
   );
 }

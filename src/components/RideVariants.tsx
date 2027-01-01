@@ -18,6 +18,8 @@ import {
   Sun,
   Wind,
 } from 'lucide-react';
+import { springBouncy, springSnappy, tapScale } from '../lib/motion';
+import { AnimatedNumber } from './ui/AnimatedNumber';
 import type { GearRecommendation } from '../services/gear';
 import { formatHour, getWeatherInfo, getWindDirectionLabel } from '../services/weather';
 import type { ThemeConfig } from '../themes';
@@ -133,7 +135,7 @@ export function PosterRideView(p: RideViewProps) {
                   {info.label} · {new Date().toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })}
                 </p>
                 <div className="text-[84px] font-black leading-[0.82] tracking-[-0.06em] tabular-nums">
-                  {Math.round(weather.current.temp)}°
+                  <AnimatedNumber value={Math.round(weather.current.temp)} decimals={0} suffix="°" />
                 </div>
               </div>
               <div className="text-right pb-1 space-y-1">
@@ -281,9 +283,27 @@ export function PosterRideView(p: RideViewProps) {
       {/* Checklist Ledger */}
       <div className="p-4 bg-[#FFFFFF]">
         <div className="flex items-center justify-between mb-2">
-          <h3 className="text-sm font-black uppercase tracking-[0.12em] text-[#1B1917]">
+          <motion.h3
+            animate={
+              checkedCount === checklist.length && checklist.length > 0
+                ? { scale: [1, 1.06, 1] }
+                : { scale: 1 }
+            }
+            transition={springBouncy}
+            className="text-sm font-black uppercase tracking-[0.12em] text-[#1B1917] flex items-center gap-2"
+          >
             Чек-лист <span className="text-[#B85432] tabular-nums">{checkedCount}/{checklist.length}</span>
-          </h3>
+            {checkedCount === checklist.length && checklist.length > 0 && (
+              <motion.span
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={springBouncy}
+                className="text-[10px] font-black px-1.5 py-0.5 bg-[#2C5A4C] text-white"
+              >
+                ГОТОВ!
+              </motion.span>
+            )}
+          </motion.h3>
           <button
             onClick={p.onResetChecklist}
             disabled={checkedCount === 0}
@@ -292,22 +312,33 @@ export function PosterRideView(p: RideViewProps) {
             <RotateCcw className="w-3 h-3" /> Сброс
           </button>
         </div>
+        <div className="h-1.5 w-full bg-[#EFECE6] overflow-hidden mb-3">
+          <motion.div
+            className="h-full w-full origin-left bg-[#2C5A4C]"
+            initial={false}
+            animate={{ scaleX: checklist.length > 0 ? checkedCount / checklist.length : 0 }}
+            transition={springBouncy}
+          />
+        </div>
         <div className="divide-y divide-[#E5E1D8]">
           {checklist.map((item) => (
-            <button
+            <motion.button
               key={item.id}
+              whileTap={tapScale}
               onClick={() => p.onToggleChecklist(item)}
               className="w-full py-2.5 flex items-center gap-3 text-left"
             >
-              <span
-                className={`w-5 h-5 border-2 flex items-center justify-center shrink-0 transition ${
+              <motion.span
+                animate={{ scale: item.checked ? [1, 1.18, 1] : 1 }}
+                transition={springBouncy}
+                className={`w-5 h-5 border-2 flex items-center justify-center shrink-0 transition-colors ${
                   item.checked
                     ? 'bg-[#2C5A4C] border-[#2C5A4C] text-white'
                     : 'border-[#1B1917]'
                 }`}
               >
                 {item.checked && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
-              </span>
+              </motion.span>
               <span
                 className={`text-sm font-bold ${
                   item.checked ? 'line-through text-[#979084]' : 'text-[#1B1917]'
@@ -315,7 +346,7 @@ export function PosterRideView(p: RideViewProps) {
               >
                 {item.label}
               </span>
-            </button>
+            </motion.button>
           ))}
         </div>
       </div>
@@ -374,7 +405,7 @@ export function CockpitRideView(p: RideViewProps) {
           <div className="flex items-end justify-between">
             <div className="flex items-baseline gap-2">
               <span className="text-[76px] font-black tracking-[-0.06em] leading-none tabular-nums text-[#F4F4F5]">
-                {Math.round(weather.current.temp)}°
+                <AnimatedNumber value={Math.round(weather.current.temp)} decimals={0} suffix="°" />
               </span>
               <div className="pb-2">
                 <p className="text-[10px] font-bold uppercase text-[#71717A]">Ощущается</p>
@@ -603,7 +634,7 @@ export function BentoRideView(p: RideViewProps) {
           <div className="w-40 h-40 rounded-full bg-[#ECEFF1] border-8 border-white shadow-inner flex flex-col items-center justify-center">
             <WIcon kind={info.kind} className="w-7 h-7 text-[#3B627A] mb-1" />
             <span className="text-5xl font-black tracking-tighter tabular-nums text-[#1E2730] leading-none">
-              {Math.round(weather.current.temp)}°
+              <AnimatedNumber value={Math.round(weather.current.temp)} decimals={0} suffix="°" />
             </span>
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#5F6D7A] mt-1.5">
               {info.label}
@@ -728,10 +759,28 @@ export function BentoRideView(p: RideViewProps) {
 
       {/* Pill-Chip Checklist */}
       <div className="rounded-[28px] bg-white border border-[#D5DCE2] p-4 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-black text-[#1E2730]">
+        <div className="flex items-center justify-between mb-2">
+          <motion.h3
+            animate={
+              checkedCount === checklist.length && checklist.length > 0
+                ? { scale: [1, 1.06, 1] }
+                : { scale: 1 }
+            }
+            transition={springBouncy}
+            className="text-sm font-black text-[#1E2730] flex items-center gap-2"
+          >
             Готовность <span className="text-[#467465] tabular-nums">{checkedCount}/{checklist.length}</span>
-          </h3>
+            {checkedCount === checklist.length && checklist.length > 0 && (
+              <motion.span
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={springBouncy}
+                className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#467465] text-white"
+              >
+                ГОТОВ!
+              </motion.span>
+            )}
+          </motion.h3>
           <button
             onClick={p.onResetChecklist}
             disabled={checkedCount === 0}
@@ -740,12 +789,22 @@ export function BentoRideView(p: RideViewProps) {
             Сбросить
           </button>
         </div>
+        <div className="h-1.5 w-full rounded-full bg-[#ECEFF1] overflow-hidden mb-3">
+          <motion.div
+            className="h-full w-full rounded-full origin-left bg-[#467465]"
+            initial={false}
+            animate={{ scaleX: checklist.length > 0 ? checkedCount / checklist.length : 0 }}
+            transition={springSnappy}
+          />
+        </div>
         <div className="flex flex-wrap gap-2">
           {checklist.map((item) => (
-            <button
+            <motion.button
               key={item.id}
+              whileTap={tapScale}
               onClick={() => p.onToggleChecklist(item)}
-              className={`px-3.5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 border transition ${
+              transition={springBouncy}
+              className={`px-3.5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-colors ${
                 item.checked
                   ? 'bg-[#467465] border-[#467465] text-white'
                   : 'bg-[#ECEFF1] border-[#D5DCE2] text-[#1E2730]'
@@ -753,7 +812,7 @@ export function BentoRideView(p: RideViewProps) {
             >
               {item.checked && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
               {item.label}
-            </button>
+            </motion.button>
           ))}
         </div>
       </div>

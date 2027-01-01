@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { CloudRain, Droplets, Gauge, Route, Sun, X } from 'lucide-react';
 import {
   addRideTransaction,
   CONDITION_LABELS,
   CONDITION_MULTIPLIERS,
 } from '../db';
+import { hapticLight, hapticSuccess } from '../lib/motion';
 import type { Bike, ComponentItem, WeatherCondition } from '../types';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface AddRideModalProps {
   open: boolean;
@@ -58,6 +59,7 @@ export function AddRideModal({ open, onClose, bike, chainLube }: AddRideModalPro
         avgSpeedKmh: parsedSpeed,
         condition,
       });
+      hapticSuccess();
       setAvgSpeed('');
       onClose();
     } catch (err) {
@@ -75,35 +77,7 @@ export function AddRideModal({ open, onClose, bike, chainLube }: AddRideModalPro
       : 'var(--vh-danger)';
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-          />
-
-          <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="relative w-full max-w-md rounded-t-3xl p-5 safe-pb shadow-2xl"
-            style={{
-              backgroundColor: 'var(--vh-surface)',
-              borderTop: '1px solid var(--vh-border)',
-              borderLeft: '1px solid var(--vh-border)',
-              borderRight: '1px solid var(--vh-border)',
-            }}
-          >
-            <div
-              className="w-10 h-1 rounded-full mx-auto mb-4 opacity-40"
-              style={{ backgroundColor: 'var(--vh-text-soft)' }}
-            />
-
+    <BottomSheet open={open} onClose={onClose}>
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="font-display text-2xl font-semibold" style={{ color: 'var(--vh-text)' }}>
@@ -222,7 +196,10 @@ export function AddRideModal({ open, onClose, bike, chainLube }: AddRideModalPro
                       <button
                         key={cond}
                         type="button"
-                        onClick={() => setCondition(cond)}
+                        onClick={() => {
+                          hapticLight();
+                          setCondition(cond);
+                        }}
                         className="p-3 rounded-2xl border flex flex-col items-center gap-1 transition active:scale-95"
                         style={{
                           backgroundColor: active ? tone.bg : 'var(--vh-surface-alt)',
@@ -265,9 +242,6 @@ export function AddRideModal({ open, onClose, bike, chainLube }: AddRideModalPro
                 {saving ? 'Сохраняем...' : 'Сохранить поездку'}
               </button>
             </form>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    </BottomSheet>
   );
 }
