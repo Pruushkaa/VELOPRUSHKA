@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { CloudRain, Pause, Play, RefreshCw } from 'lucide-react';
-import { RAINVIEWER_API_URL } from '../config/endpoints';
-import { resilientFetch } from '../lib/http';
+import { apiClient, getNetworkConfig } from '../network';
 import { createFastTileLayer } from '../services/mapTiles';
 import type { CityLocation, DesignTheme } from '../types';
 
@@ -16,7 +15,13 @@ interface RadarFrame {
   path: string;
 }
 
-const RAINVIEWER_API = RAINVIEWER_API_URL;
+interface RainViewerResponse {
+  host?: string;
+  radar?: {
+    past?: RadarFrame[];
+    nowcast?: RadarFrame[];
+  };
+}
 
 export function RainRadarMap({ theme, location }: RainRadarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -37,9 +42,14 @@ export function RainRadarMap({ theme, location }: RainRadarMapProps) {
     setLoading(true);
     setError('');
     try {
-      const res = await resilientFetch(RAINVIEWER_API, { timeoutMs: 10000, retries: 2 });
-      if (!res.ok) throw new Error('Не удалось загрузить радар RainViewer.');
-      const data = await res.json();
+      const { RAINVIEWER_URL } = getNetworkConfig();
+      const data = await apiClient.get<RainViewerResponse>(RAINVIEWER_URL, {
+        cacheKey: 'radar:rainviewer',
+        ttlMs: 3 * 60 * 1000,
+        timeoutMs: 10_000,
+        retries: 2,
+        trackNetworkState: false,
+      });
       const past: RadarFrame[] = Array.isArray(data?.radar?.past) ? data.radar.past : [];
       const nowcast: RadarFrame[] = Array.isArray(data?.radar?.nowcast) ? data.radar.nowcast : [];
       const all = [...past.slice(-8), ...nowcast.slice(0, 3)];

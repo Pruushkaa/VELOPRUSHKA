@@ -15,6 +15,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { addRideTransaction, db } from '../db';
 import { hapticLight, hapticMedium, springSmooth, springSnappy, tapScale } from '../lib/motion';
+import { syncQueue } from '../network';
 import {
   buildElevationSvgPath,
   cleanSpoofedTrack,
@@ -171,7 +172,7 @@ export function MapTab({
     );
     const splits = computeSplits(compactTrack);
 
-    await addRideTransaction({
+    const savedRide = await addRideTransaction({
       bikeId: bike.id,
       distanceKm: activeWorkout.distanceKm,
       durationSec: activeWorkout.durationSec > 0 ? activeWorkout.durationSec : undefined,
@@ -183,6 +184,16 @@ export function MapTab({
       splits: splits.length > 0 ? splits : undefined,
       condition,
     });
+    if (isSignedIn) {
+      await syncQueue.enqueueRideSync({
+        clientId: savedRide.clientId,
+        rideLocalId: savedRide.id,
+        bikeId: bike.id,
+        distanceKm: savedRide.distanceKm,
+        avgSpeedKmh: savedRide.avgSpeedKmh,
+        condition,
+      });
+    }
 
     if (compactTrack.length >= 2) {
       saveRouteToLibrary({

@@ -1,13 +1,11 @@
 import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { UPDATES_API_URL } from '../config/endpoints';
-import { NetworkTimeoutError, resilientFetch } from '../lib/http';
+import { apiClient, getNetworkConfig, normalizeNetworkError } from '../network';
 
 export const GITHUB_REPO = 'Pruushkaa/VELOPRUSHKA';
-export const GITHUB_RELEASES_API = UPDATES_API_URL;
 const FALLBACK_APP_VERSION = '1.6.3';
 const SKIP_STORAGE_KEY = 'veloprushka_update_skipped_v1';
-const REQUEST_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AppUpdateInfo {
   version: string;
@@ -62,8 +60,15 @@ interface ApkUpdaterPlugin {
   downloadAndInstall(options: {
     url: string;
     expectedSize?: number;
-  }): Promise<{ status: 'installing' | 'permission_required' | 'cancelled'; filePath?: string; sizeBytes?: number }>;
-  installDownloadedApk(): Promise<{ status: 'installing' | 'permission_required'; filePath?: string }>;
+  }): Promise<{
+    status: 'installing' | 'permission_required' | 'cancelled';
+    filePath?: string;
+    sizeBytes?: number;
+  }>;
+  installDownloadedApk(): Promise<{
+    status: 'installing' | 'permission_required';
+    filePath?: string;
+  }>;
   addListener(
     eventName: 'downloadProgress',
     listenerFunc: (progress: DownloadProgress) => void
@@ -92,10 +97,6 @@ export function normalizeVersion(raw: string): string {
   return raw.trim().replace(/^v/i, '');
 }
 
-/**
- * Compares two semver strings.
- * Returns > 0 if a > b, < 0 if a < b, 0 if equal.
- */
 export function compareSemver(aRaw: string, bRaw: string): number {
   const aClean = normalizeVersion(aRaw).split('+')[0];
   const bClean = normalizeVersion(bRaw).split('+')[0];
@@ -119,7 +120,6 @@ export function compareSemver(aRaw: string, bRaw: string): number {
     if (av !== bv) return av > bv ? 1 : -1;
   }
 
-  // Handle prerelease tags: release (no pre) > prerelease
   if (!aPre && bPre) return 1;
   if (aPre && !bPre) return -1;
   if (!aPre && !bPre) return 0;
@@ -211,9 +211,10 @@ export function isNativeAndroidUpdaterSupported(): boolean {
 
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = await getCurrentAppVersion();
+  const { UPDATES_URL } = getNetworkConfig();
 
   try {
-    const response = await resilientFetch(UPDATES_API_URL, {
+    const response = await apiClient.raw(UPDATES_URL, {
       method: 'GET',
       headers: {
         Accept: 'application/vnd.github+json',
@@ -228,7 +229,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       return {
         status: 'error',
         currentVersion,
-        message: 'Релизы на GitHub пока не найдены.',
+        message: 'Релизы обновлений пока не найдены.',
       };
     }
 
@@ -236,7 +237,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       return {
         status: 'error',
         currentVersion,
-        message: 'Превышен лимит запросов GitHub API. Попробуйте позже.',
+        message: 'Превышен лимит запросов сервера обновлений. Попробуйте позже.',
       };
     }
 
@@ -244,7 +245,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       return {
         status: 'error',
         currentVersion,
-        message: `Ошибка GitHub API (${response.status}).`,
+        message: `Ошибка проверки обновлений (${response.status}).`,
       };
     }
 
@@ -256,7 +257,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       return {
         status: 'error',
         currentVersion,
-        message: 'В релизе GitHub отсутствует номер версии.',
+        message: 'В релизе отсутствует номер версии.',
       };
     }
 
@@ -300,17 +301,11 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       },
     };
   } catch (err) {
-    if (err instanceof NetworkTimeoutError || (err instanceof DOMException && err.name === 'AbortError')) {
-      return {
-        status: 'error',
-        currentVersion,
-        message: 'Время ожидания ответа истекло. Проверьте интернет или VPN.',
-      };
-    }
+    const netErr = normalizeNetworkError(err);
     return {
       status: 'error',
       currentVersion,
-      message: 'Нет подключения к интернету или сервер недоступен.',
+      message: netErr.message,
     };
   }
 }

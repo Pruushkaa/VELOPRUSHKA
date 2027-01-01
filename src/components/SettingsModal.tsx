@@ -328,7 +328,7 @@ export function SettingsModal({
               </div>
 
               {/* Network & Diagnostics */}
-              <NetworkDiagnosticsSection />
+              <NetworkDiagnosticsSection isSignedIn={Boolean(session)} />
 
               {/* Backup / Restore */}
               <div className="vh-surface-alt rounded-2xl p-4 space-y-3">

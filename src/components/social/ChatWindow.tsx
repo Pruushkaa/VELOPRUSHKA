@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   CheckCheck,
+  Clock,
   ImagePlus,
   Loader2,
   Send,
 } from 'lucide-react';
+import { realtimeClient, syncQueue } from '../../network';
 import { compressPostPhoto } from '../../services/imageUtils';
-import { realtimeClient } from '../../services/realtime';
 import {
   fetchMessages,
   formatLastSeen,
@@ -92,12 +94,52 @@ export function ChatWindow({
     };
   }, [convId]);
 
+  // Reconcile optimistic IndexedDB messages when syncQueue confirms server delivery
+  useEffect(() => {
+    return syncQueue.subscribeEvents((ev) => {
+      if (ev.type === 'chat:synced' && ev.conversationId === convId) {
+        setMessages((prev) => {
+          const withoutServerDup = prev.filter(
+            (m) => m.id !== ev.message.id || m.id === ev.clientId
+          );
+          const hasOptimistic = withoutServerDup.some(
+            (m) => m.id === ev.clientId || m.clientId === ev.clientId
+          );
+          if (hasOptimistic) {
+            return withoutServerDup.map((m) =>
+              m.id === ev.clientId || m.clientId === ev.clientId ? ev.message : m
+            );
+          }
+          return [...withoutServerDup, ev.message];
+        });
+        onMessageSent(convId, ev.message);
+      } else if (ev.type === 'task:failed' && ev.entityKey === `chat:${convId}`) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === ev.clientId || m.clientId === ev.clientId
+              ? { ...m, deliveryStatus: 'failed' }
+              : m
+          )
+        );
+        setError(ev.error);
+      }
+    });
+  }, [convId, onMessageSent]);
+
   // Realtime WS listener for incoming messages, typing & read receipts
   useEffect(() => {
     const unsub = realtimeClient.subscribe((ev) => {
       if (ev.type === 'chat:message' && ev.conversationId === convId) {
         setMessages((prev) => {
           if (prev.some((m) => m.id === ev.message.id)) return prev;
+          if (
+            ev.message.clientId &&
+            prev.some((m) => m.id === ev.message.clientId || m.clientId === ev.message.clientId)
+          ) {
+            return prev.map((m) =>
+              m.id === ev.message.clientId || m.clientId === ev.message.clientId ? ev.message : m
+            );
+          }
           return [...prev, ev.message];
         });
         setTimeout(() => scrollToBottom(true), 40);
@@ -347,7 +389,11 @@ export function ChatWindow({
                   >
                     <span>{timeStr}</span>
                     {isMine && (
-                      isRead ? (
+                      m.deliveryStatus === 'pending' || m.deliveryStatus === 'syncing' ? (
+                        <Clock className="w-3 h-3 opacity-80" />
+                      ) : m.deliveryStatus === 'failed' ? (
+                        <AlertCircle className="w-3 h-3" />
+                      ) : isRead ? (
                         <CheckCheck className="w-3 h-3" />
                       ) : (
                         <Check className="w-3 h-3" />

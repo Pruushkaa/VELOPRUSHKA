@@ -32,7 +32,7 @@ import {
   sendSplitNotification,
   setKeepAwake,
 } from '../services/nativeFeatures';
-import { enqueuePendingRide } from '../services/offlineQueue';
+import { syncQueue } from '../network';
 import {
   computeElevationTotals,
   computeSplits,
@@ -617,9 +617,11 @@ export function LiveRideHUD({
       splits: splits.length > 0 ? splits : undefined,
       condition,
     });
-    // Always record in offline sync queue so rides are pushed once online
+    // Always record in persistent IndexedDB offline sync queue so rides are pushed once online
     if (isSignedIn) {
-      enqueuePendingRide({
+      await syncQueue.enqueueRideSync({
+        clientId: savedRide.clientId,
+        rideLocalId: savedRide.id,
         bikeId: bike.id,
         distanceKm,
         avgSpeedKmh: avg,

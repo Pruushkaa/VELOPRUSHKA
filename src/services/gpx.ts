@@ -1,5 +1,4 @@
-import { ROUTING_API_URL } from '../config/endpoints';
-import { resilientFetch } from '../lib/http';
+import { apiClient, getNetworkConfig } from '../network';
 
 export interface TrackPoint {
   lat: number;
@@ -496,10 +495,11 @@ export async function snapSpoofGapsToRoads(
       const start = cluster.anchor;
       const end = cluster.resume;
       try {
-        const url = `${ROUTING_API_URL}/${start.lon},${start.lat};${end.lon},${end.lat}?overview=full&geometries=geojson`;
-        const res = await resilientFetch(url, { timeoutMs: 10000, retries: 2 });
-        if (!res.ok) throw new Error('OSRM unavailable');
-        const json = await res.json();
+        const { ROUTING_URL } = getNetworkConfig();
+        const url = `${ROUTING_URL}/${start.lon},${start.lat};${end.lon},${end.lat}?overview=full&geometries=geojson`;
+        const json = await apiClient.get<{
+          routes?: Array<{ distance?: number; geometry?: { coordinates?: [number, number][] } }>;
+        }>(url, { timeoutMs: 10_000, retries: 2, trackNetworkState: false });
         const coords: [number, number][] | undefined = json.routes?.[0]?.geometry?.coordinates;
         if (Array.isArray(coords) && coords.length >= 2) {
           const bridgePts = coords.map(([lon, lat]) => ({ lat, lon }));

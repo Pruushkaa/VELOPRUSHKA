@@ -1,5 +1,22 @@
-import { getApiBaseUrl } from '../config/endpoints';
-import { authedRequest, normalizeServerUrl, rawRequest, saveAuthSession } from './auth';
+import {
+  applyLocalProfilePatch,
+  buildOptimisticChatMessage,
+  buildOptimisticPost,
+  buildPublicInviteUrl,
+  getNetworkConfig,
+  invalidateSwrCache,
+  networkDb,
+  resolveMediaEndpointUrl,
+  syncQueue,
+  type LocalPendingMessageRecord,
+} from '../network';
+import {
+  authedGetSwr,
+  authedRequest,
+  normalizeServerUrl,
+  rawRequest,
+  saveAuthSession,
+} from './auth';
 import type {
   AuthSession,
   AuthUser,
@@ -7,26 +24,21 @@ import type {
   ChatMessage,
   LiveFriend,
   PostRideCard,
+  SocialAuthor,
   SocialPost,
   SocialProfile,
 } from '../types';
 
 export function resolveMediaUrl(serverUrl: string, pathOrUrl?: string | null): string | null {
-  if (!pathOrUrl) return null;
-  if (/^(https?:|data:|blob:)/i.test(pathOrUrl)) return pathOrUrl;
-  const base = normalizeServerUrl(serverUrl);
-  return `${base}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+  return resolveMediaEndpointUrl(pathOrUrl, serverUrl);
 }
 
 export function getPublicAppUrl(): string {
-  const envUrl = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, '');
-  return getApiBaseUrl();
+  return getNetworkConfig().PUBLIC_URL;
 }
 
 export function buildInviteUrl(inviteCode: string): string {
-  const origin = getPublicAppUrl();
-  return `${origin}/invite/${encodeURIComponent(inviteCode)}`;
+  return buildPublicInviteUrl(inviteCode);
 }
 
 /**
@@ -61,49 +73,197 @@ export function detectInviteCodeFromLocation(): string | null {
   return param ? param.trim() : null;
 }
 
-export async function fetchMyProfile(session: AuthSession): Promise<{
+function buildAuthorFromSession(session: AuthSession, profile?: SocialProfile | null): SocialAuthor {
+  return {
+    id: session.user.id,
+    displayName: profile?.displayName || session.user.displayName,
+    nickname: profile?.nickname ?? session.user.nickname ?? null,
+    avatarUrl: profile?.avatarUrl ?? session.user.avatarUrl ?? null,
+    bikeModel: profile?.bikeModel ?? session.user.bikeModel ?? null,
+    isOnline: true,
+    lastSeenAt: null,
+  };
+}
+
+function mergeLocalPostsWithServer(
+  serverPosts: SocialPost[],
+  optimisticPosts: SocialPost[]
+): SocialPost[] {
+  if (optimisticPosts.length === 0) return serverPosts;
+  const knownClientIds = new Set(
+    serverPosts.map((p) => p.clientId).filter((id): id is string => Boolean(id))
+  );
+  const knownIds = new Set(serverPosts.map((p) => p.id));
+  const pendingToPrepend = optimisticPosts.filter(
+    (op) => !knownIds.has(op.id) && (!op.clientId || !knownClientIds.has(op.clientId))
+  );
+  return [...pendingToPrepend, ...serverPosts];
+}
+
+export async function fetchMyProfile(
+  session: AuthSession,
+  options?: { forceRefresh?: boolean }
+): Promise<{
   profile: SocialProfile;
   posts: SocialPost[];
   session: AuthSession;
+  stale: boolean;
 }> {
-  const { data, session: next } = await authedRequest<{
+  const res = await authedGetSwr<{
     profile: SocialProfile;
     posts: SocialPost[];
-  }>(session, '/api/profile/me', { method: 'GET' });
-  return { profile: data.profile, posts: data.posts || [], session: next };
+  }>(session, '/api/profile/me', {
+    cacheKey: `profile:me:${session.user.id}`,
+    ttlMs: 90 * 1000,
+    forceRefresh: options?.forceRefresh,
+  });
+
+  const [localPatch, localPendingPosts] = await Promise.all([
+    syncQueue.getLocalProfilePatch(session.user.id),
+    syncQueue.getLocalPendingPosts(session.user.id),
+  ]);
+
+  const patchedProfile = applyLocalProfilePatch(res.data.profile, localPatch);
+  const author = buildAuthorFromSession(res.session, patchedProfile);
+  const optimisticPosts = localPendingPosts.map((rec) => buildOptimisticPost(rec, author));
+  const mergedPosts = mergeLocalPostsWithServer(res.data.posts || [], optimisticPosts);
+
+  return {
+    profile: {
+      ...patchedProfile,
+      postsCount: Math.max(patchedProfile.postsCount, mergedPosts.length),
+    },
+    posts: mergedPosts,
+    session: res.session,
+    stale: res.stale,
+  };
 }
 
+/**
+ * Offline-first profile update: writes to IndexedDB first with unique clientId,
+ * updates local session/UI immediately, and syncs via persistent FIFO queue.
+ */
 export async function updateMyProfile(
   session: AuthSession,
-  payload: { displayName?: string; nickname?: string; bio?: string; bikeModel?: string }
-): Promise<{ user: AuthUser; profile: SocialProfile; session: AuthSession }> {
-  const { data, session: next } = await authedRequest<{
-    user: AuthUser;
-    profile: SocialProfile;
-  }>(session, '/api/profile/me', {
-    method: 'PUT',
-    body: JSON.stringify(payload),
+  payload: { displayName?: string; nickname?: string; bio?: string; bikeModel?: string },
+  currentProfile?: SocialProfile | null
+): Promise<{ user: AuthUser; profile: SocialProfile; session: AuthSession; queued: boolean }> {
+  const cleanPayload = {
+    displayName: payload.displayName !== undefined ? payload.displayName.trim() : undefined,
+    nickname:
+      payload.nickname !== undefined ? payload.nickname.trim().replace(/^@/, '') : undefined,
+    bio: payload.bio !== undefined ? payload.bio.trim() : undefined,
+    bikeModel: payload.bikeModel !== undefined ? payload.bikeModel.trim() : undefined,
+  };
+
+  await syncQueue.enqueueProfileUpdate({
+    userId: session.user.id,
+    payload: cleanPayload,
   });
-  const updated: AuthSession = { ...next, user: data.user };
-  saveAuthSession(updated);
-  return { user: data.user, profile: data.profile, session: updated };
+
+  const optimisticUser: AuthUser = {
+    ...session.user,
+    displayName: cleanPayload.displayName || session.user.displayName,
+    nickname:
+      cleanPayload.nickname !== undefined ? cleanPayload.nickname || null : session.user.nickname,
+    bio: cleanPayload.bio !== undefined ? cleanPayload.bio : session.user.bio,
+    bikeModel:
+      cleanPayload.bikeModel !== undefined
+        ? cleanPayload.bikeModel || null
+        : session.user.bikeModel,
+  };
+
+  const baseProfile: SocialProfile = currentProfile ?? {
+    id: session.user.id,
+    displayName: optimisticUser.displayName,
+    nickname: optimisticUser.nickname,
+    bio: optimisticUser.bio || '',
+    bikeModel: optimisticUser.bikeModel,
+    avatarUrl: optimisticUser.avatarUrl,
+    inviteCode: optimisticUser.inviteCode,
+    totalKm: 0,
+    ridesCount: 0,
+    friendsCount: 0,
+    postsCount: 0,
+    lastSyncedAt: optimisticUser.lastSyncedAt,
+    relationship: 'self',
+    requestId: null,
+  };
+
+  const optimisticProfile: SocialProfile = {
+    ...baseProfile,
+    displayName: optimisticUser.displayName,
+    nickname: optimisticUser.nickname,
+    bio: optimisticUser.bio || '',
+    bikeModel: optimisticUser.bikeModel,
+  };
+
+  const updatedSession: AuthSession = { ...session, user: optimisticUser };
+  saveAuthSession(updatedSession);
+
+  return {
+    user: optimisticUser,
+    profile: optimisticProfile,
+    session: updatedSession,
+    queued: true,
+  };
 }
 
+/**
+ * Offline-first avatar upload: persists dataUrl in IndexedDB first with unique clientId
+ * and syncs sequentially for "profile:me".
+ */
 export async function uploadAvatar(
   session: AuthSession,
-  avatarDataUrl: string | null
-): Promise<{ avatarUrl: string | null; profile: SocialProfile; session: AuthSession }> {
-  const { data, session: next } = await authedRequest<{
-    avatarUrl: string | null;
-    user: AuthUser;
-    profile: SocialProfile;
-  }>(session, '/api/profile/avatar', {
-    method: 'POST',
-    body: JSON.stringify({ avatarDataUrl }),
+  avatarDataUrl: string | null,
+  currentProfile?: SocialProfile | null
+): Promise<{
+  avatarUrl: string | null;
+  profile: SocialProfile;
+  session: AuthSession;
+  queued: boolean;
+}> {
+  await syncQueue.enqueueAvatarUpload({
+    userId: session.user.id,
+    avatarDataUrl,
   });
-  const updated: AuthSession = { ...next, user: data.user };
-  saveAuthSession(updated);
-  return { avatarUrl: data.avatarUrl, profile: data.profile, session: updated };
+
+  const optimisticUser: AuthUser = {
+    ...session.user,
+    avatarUrl: avatarDataUrl,
+  };
+
+  const baseProfile: SocialProfile = currentProfile ?? {
+    id: session.user.id,
+    displayName: optimisticUser.displayName,
+    nickname: optimisticUser.nickname,
+    bio: optimisticUser.bio || '',
+    bikeModel: optimisticUser.bikeModel,
+    avatarUrl: avatarDataUrl,
+    inviteCode: optimisticUser.inviteCode,
+    totalKm: 0,
+    ridesCount: 0,
+    friendsCount: 0,
+    postsCount: 0,
+    lastSyncedAt: optimisticUser.lastSyncedAt,
+    relationship: 'self',
+    requestId: null,
+  };
+
+  const optimisticProfile: SocialProfile = {
+    ...baseProfile,
+    avatarUrl: avatarDataUrl,
+  };
+
+  const updatedSession: AuthSession = { ...session, user: optimisticUser };
+  saveAuthSession(updatedSession);
+
+  return {
+    avatarUrl: avatarDataUrl,
+    profile: optimisticProfile,
+    session: updatedSession,
+    queued: true,
+  };
 }
 
 export async function regenerateInviteCode(session: AuthSession): Promise<{
@@ -116,6 +276,7 @@ export async function regenerateInviteCode(session: AuthSession): Promise<{
   }>(session, '/api/invite/regenerate', { method: 'POST' });
   const updated: AuthSession = { ...next, user: data.user };
   saveAuthSession(updated);
+  await invalidateSwrCache(`profile:me:${session.user.id}`);
   return { inviteCode: data.inviteCode, session: updated };
 }
 
@@ -125,15 +286,19 @@ export async function resolveInviteCode(
   session?: AuthSession | null
 ): Promise<SocialProfile> {
   if (session) {
-    const { data } = await authedRequest<{ profile: SocialProfile }>(
+    const { data } = await authedGetSwr<{ profile: SocialProfile }>(
       session,
       `/api/invite/${encodeURIComponent(code)}`,
-      { method: 'GET' }
+      {
+        cacheKey: `invite:${code.toLowerCase()}`,
+        ttlMs: 60 * 1000,
+      }
     );
     return data.profile;
   }
+  const base = normalizeServerUrl(serverUrl);
   const { ok, status, data } = await rawRequest<{ profile: SocialProfile }>(
-    serverUrl,
+    base,
     `/api/invite/${encodeURIComponent(code)}`,
     { method: 'GET' }
   );
@@ -147,10 +312,13 @@ export async function fetchUserProfile(
   session: AuthSession,
   userId: string
 ): Promise<{ profile: SocialProfile; posts: SocialPost[]; session: AuthSession }> {
-  const { data, session: next } = await authedRequest<{
+  const { data, session: next } = await authedGetSwr<{
     profile: SocialProfile;
     posts: SocialPost[];
-  }>(session, `/api/users/${encodeURIComponent(userId)}`, { method: 'GET' });
+  }>(session, `/api/users/${encodeURIComponent(userId)}`, {
+    cacheKey: `profile:user:${userId}`,
+    ttlMs: 90 * 1000,
+  });
   return { profile: data.profile, posts: data.posts || [], session: next };
 }
 
@@ -158,25 +326,35 @@ export async function searchUsers(
   session: AuthSession,
   query: string
 ): Promise<{ users: SocialProfile[]; session: AuthSession }> {
-  const { data, session: next } = await authedRequest<{ users: SocialProfile[] }>(
+  const { data, session: next } = await authedGetSwr<{ users: SocialProfile[] }>(
     session,
     `/api/users/search?q=${encodeURIComponent(query)}`,
-    { method: 'GET' }
+    {
+      cacheKey: `users:search:${query.trim().toLowerCase()}`,
+      ttlMs: 45 * 1000,
+    }
   );
   return { users: data.users || [], session: next };
 }
 
-export async function fetchFriendsManage(session: AuthSession): Promise<{
+export async function fetchFriendsManage(
+  session: AuthSession,
+  options?: { forceRefresh?: boolean }
+): Promise<{
   friends: SocialProfile[];
   incoming: SocialProfile[];
   outgoing: SocialProfile[];
   session: AuthSession;
 }> {
-  const { data, session: next } = await authedRequest<{
+  const { data, session: next } = await authedGetSwr<{
     friends: SocialProfile[];
     incoming: SocialProfile[];
     outgoing: SocialProfile[];
-  }>(session, '/api/friends/manage', { method: 'GET' });
+  }>(session, '/api/friends/manage', {
+    cacheKey: `friends:manage:${session.user.id}`,
+    ttlMs: 90 * 1000,
+    forceRefresh: options?.forceRefresh,
+  });
   return {
     friends: data.friends || [],
     incoming: data.incoming || [],
@@ -204,8 +382,11 @@ export async function sendFriendRequest(
     message: string;
   }>(session, '/api/friends/request', {
     method: 'POST',
-    body: JSON.stringify(target),
+    body: target,
+    idempotent: true,
   });
+  await invalidateSwrCache('friends:', true);
+  await invalidateSwrCache('profile:', true);
   return { ...data, session: next };
 }
 
@@ -216,8 +397,11 @@ export async function acceptFriendRequest(
   const { session: next } = await authedRequest<{ ok: boolean }>(
     session,
     `/api/friends/requests/${encodeURIComponent(requestId)}/accept`,
-    { method: 'POST' }
+    { method: 'POST', idempotent: true }
   );
+  await invalidateSwrCache('friends:', true);
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return next;
 }
 
@@ -228,8 +412,10 @@ export async function declineFriendRequest(
   const { session: next } = await authedRequest<{ ok: boolean }>(
     session,
     `/api/friends/requests/${encodeURIComponent(requestId)}/decline`,
-    { method: 'POST' }
+    { method: 'POST', idempotent: true }
   );
+  await invalidateSwrCache('friends:', true);
+  await invalidateSwrCache('profile:', true);
   return next;
 }
 
@@ -242,38 +428,59 @@ export async function removeFriend(
     `/api/friends/${encodeURIComponent(userId)}`,
     { method: 'DELETE' }
   );
+  await invalidateSwrCache('friends:', true);
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return next;
 }
 
-export async function fetchFeed(session: AuthSession): Promise<{
+export async function fetchFeed(
+  session: AuthSession,
+  options?: { forceRefresh?: boolean }
+): Promise<{
   posts: SocialPost[];
   session: AuthSession;
+  stale: boolean;
 }> {
-  const { data, session: next } = await authedRequest<{ posts: SocialPost[] }>(
-    session,
-    '/api/posts/feed',
-    { method: 'GET' }
-  );
-  return { posts: data.posts || [], session: next };
+  const res = await authedGetSwr<{ posts: SocialPost[] }>(session, '/api/posts/feed', {
+    cacheKey: `feed:${session.user.id}`,
+    ttlMs: 60 * 1000,
+    forceRefresh: options?.forceRefresh,
+  });
+
+  const localPendingPosts = await syncQueue.getLocalPendingPosts(session.user.id);
+  const author = buildAuthorFromSession(res.session);
+  const optimisticPosts = localPendingPosts.map((rec) => buildOptimisticPost(rec, author));
+  const merged = mergeLocalPostsWithServer(res.data.posts || [], optimisticPosts);
+
+  return {
+    posts: merged,
+    session: res.session,
+    stale: res.stale,
+  };
 }
 
+/**
+ * Offline-first post creation: saves post locally in IndexedDB with unique clientId,
+ * returns optimistic SocialPost immediately, and syncs via persistent queue.
+ */
 export async function createPost(
   session: AuthSession,
   payload: {
     text: string;
     photos: string[];
     rideCard?: PostRideCard | null;
-  }
-): Promise<{ post: SocialPost; session: AuthSession }> {
-  const { data, session: next } = await authedRequest<{ post: SocialPost }>(
-    session,
-    '/api/posts',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }
-  );
-  return { post: data.post, session: next };
+  },
+  authorOverride?: SocialAuthor
+): Promise<{ post: SocialPost; clientId: string; session: AuthSession }> {
+  const author = authorOverride ?? buildAuthorFromSession(session);
+  const { clientId, optimisticPost } = await syncQueue.enqueuePost({
+    author,
+    text: payload.text,
+    photos: payload.photos,
+    rideCard: payload.rideCard ?? null,
+  });
+  return { post: optimisticPost, clientId, session };
 }
 
 export async function updatePost(
@@ -291,9 +498,12 @@ export async function updatePost(
     `/api/posts/${encodeURIComponent(postId)}`,
     {
       method: 'PUT',
-      body: JSON.stringify(payload),
+      body: payload,
+      isUpload: Boolean(payload.newPhotos && payload.newPhotos.length > 0),
     }
   );
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return { post: data.post, session: next };
 }
 
@@ -301,11 +511,23 @@ export async function deletePost(
   session: AuthSession,
   postId: string
 ): Promise<AuthSession> {
+  // If deleting a local unsent optimistic post, remove directly from IndexedDB
+  if (postId.startsWith('post_')) {
+    await networkDb.transaction('rw', [networkDb.localPosts, networkDb.syncQueue], async () => {
+      await networkDb.localPosts.delete(postId);
+      await networkDb.syncQueue.where('clientId').equals(postId).delete();
+    });
+    await syncQueue.refreshSnapshot();
+    return session;
+  }
+
   const { session: next } = await authedRequest<{ ok: boolean }>(
     session,
     `/api/posts/${encodeURIComponent(postId)}`,
     { method: 'DELETE' }
   );
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return next;
 }
 
@@ -317,6 +539,8 @@ export async function togglePostLike(
     likesCount: number;
     likedByMe: boolean;
   }>(session, `/api/posts/${encodeURIComponent(postId)}/like`, { method: 'POST' });
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return { ...data, session: next };
 }
 
@@ -330,9 +554,11 @@ export async function addPostComment(
     `/api/posts/${encodeURIComponent(postId)}/comments`,
     {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: { text },
     }
   );
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return { post: data.post, session: next };
 }
 
@@ -346,6 +572,8 @@ export async function deletePostComment(
     `/api/posts/${encodeURIComponent(postId)}/comments/${encodeURIComponent(commentId)}`,
     { method: 'DELETE' }
   );
+  await invalidateSwrCache('feed:', true);
+  await invalidateSwrCache('profile:', true);
   return { post: data.post, session: next };
 }
 
@@ -357,10 +585,13 @@ export async function fetchLiveFriends(session: AuthSession): Promise<{
   friends: LiveFriend[];
   session: AuthSession;
 }> {
-  const { data, session: next } = await authedRequest<{ friends: LiveFriend[] }>(
+  const { data, session: next } = await authedGetSwr<{ friends: LiveFriend[] }>(
     session,
     '/api/live/friends',
-    { method: 'GET' }
+    {
+      cacheKey: `live:friends:${session.user.id}`,
+      ttlMs: 15 * 1000,
+    }
   );
   return { friends: data.friends || [], session: next };
 }
@@ -374,7 +605,9 @@ export async function pushLiveLocation(
     '/api/live/update',
     {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: payload,
+      retries: 1,
+      idempotent: true,
     }
   );
   return next;
@@ -384,25 +617,66 @@ export async function stopLiveLocation(session: AuthSession): Promise<AuthSessio
   const { session: next } = await authedRequest<{ ok: boolean }>(
     session,
     '/api/live/stop',
-    { method: 'POST' }
+    { method: 'POST', idempotent: true }
   );
   return next;
 }
 
 // ============================================================================
-// Realtime Chats API
+// Realtime Chats API (with Offline-First IndexedDB Queue & SWR Cache)
 // ============================================================================
 
-export async function fetchConversations(session: AuthSession): Promise<{
+export async function fetchConversations(
+  session: AuthSession,
+  options?: { forceRefresh?: boolean }
+): Promise<{
   conversations: ChatConversation[];
   session: AuthSession;
 }> {
-  const { data, session: next } = await authedRequest<{ conversations: ChatConversation[] }>(
+  const { data, session: next } = await authedGetSwr<{ conversations: ChatConversation[] }>(
     session,
     '/api/chats',
-    { method: 'GET' }
+    {
+      cacheKey: `chats:list:${session.user.id}`,
+      ttlMs: 45 * 1000,
+      forceRefresh: options?.forceRefresh,
+    }
   );
-  return { conversations: data.conversations || [], session: next };
+
+  const serverList = data.conversations || [];
+  let pendingMsgs: LocalPendingMessageRecord[] = [];
+  try {
+    pendingMsgs = await networkDb.localMessages.toArray();
+  } catch {
+    pendingMsgs = [];
+  }
+
+  if (pendingMsgs.length === 0) {
+    return { conversations: serverList, session: next };
+  }
+
+  const latestLocalByConv = new Map<string, ChatMessage>();
+  for (const m of pendingMsgs) {
+    const prev = latestLocalByConv.get(m.conversationId);
+    if (!prev || m.createdAt > prev.createdAt) {
+      latestLocalByConv.set(m.conversationId, buildOptimisticChatMessage(m));
+    }
+  }
+
+  const merged = serverList.map((conv) => {
+    const localLast = latestLocalByConv.get(conv.id);
+    if (localLast && (!conv.lastMessage || localLast.createdAt >= conv.lastMessage.createdAt)) {
+      return {
+        ...conv,
+        lastMessage: localLast,
+        updatedAt: localLast.createdAt,
+      };
+    }
+    return conv;
+  });
+
+  merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return { conversations: merged, session: next };
 }
 
 export async function openConversation(
@@ -414,48 +688,94 @@ export async function openConversation(
     '/api/chats/open',
     {
       method: 'POST',
-      body: JSON.stringify({ partnerId }),
+      body: { partnerId },
+      idempotent: true,
     }
   );
+  await invalidateSwrCache(`chats:list:${session.user.id}`);
   return { conversation: data.conversation, session: next };
 }
 
 export async function fetchMessages(
   session: AuthSession,
   conversationId: string,
-  options?: { before?: string; limit?: number }
+  options?: { before?: string; limit?: number; forceRefresh?: boolean }
 ): Promise<{ messages: ChatMessage[]; hasMore: boolean; session: AuthSession }> {
   const params = new URLSearchParams();
   if (options?.before) params.set('before', options.before);
   if (options?.limit) params.set('limit', String(options.limit));
   const qs = params.toString() ? `?${params.toString()}` : '';
-  const { data, session: next } = await authedRequest<{
-    messages: ChatMessage[];
-    hasMore: boolean;
-  }>(session, `/api/chats/${encodeURIComponent(conversationId)}/messages${qs}`, {
-    method: 'GET',
-  });
+  const path = `/api/chats/${encodeURIComponent(conversationId)}/messages${qs}`;
+
+  let serverMessages: ChatMessage[];
+  let hasMore: boolean;
+  let nextSession: AuthSession;
+
+  if (!options?.before) {
+    const res = await authedGetSwr<{ messages: ChatMessage[]; hasMore: boolean }>(
+      session,
+      path,
+      {
+        cacheKey: `chats:msgs:${conversationId}`,
+        ttlMs: 30 * 1000,
+        forceRefresh: options?.forceRefresh,
+      }
+    );
+    serverMessages = res.data.messages || [];
+    hasMore = Boolean(res.data.hasMore);
+    nextSession = res.session;
+  } else {
+    const res = await authedRequest<{ messages: ChatMessage[]; hasMore: boolean }>(
+      session,
+      path,
+      { method: 'GET' }
+    );
+    serverMessages = res.data.messages || [];
+    hasMore = Boolean(res.data.hasMore);
+    nextSession = res.session;
+  }
+
+  if (!options?.before) {
+    const pendingLocal = await syncQueue.getLocalPendingMessages(conversationId);
+    if (pendingLocal.length > 0) {
+      const knownIds = new Set(serverMessages.map((m) => m.id));
+      const knownClientIds = new Set(
+        serverMessages.map((m) => m.clientId).filter((id): id is string => Boolean(id))
+      );
+      const optimistic = pendingLocal
+        .map(buildOptimisticChatMessage)
+        .filter((m) => !knownIds.has(m.id) && (!m.clientId || !knownClientIds.has(m.clientId)));
+      serverMessages = [...serverMessages, ...optimistic];
+    }
+  }
+
   return {
-    messages: data.messages || [],
-    hasMore: Boolean(data.hasMore),
-    session: next,
+    messages: serverMessages,
+    hasMore,
+    session: nextSession,
   };
 }
 
+/**
+ * Offline-first chat message send: saves locally in IndexedDB with unique clientId,
+ * returns optimistic ChatMessage immediately, and flushes strictly in conversation FIFO order.
+ */
 export async function sendChatMessage(
   session: AuthSession,
   conversationId: string,
   payload: { text?: string; photoDataUrl?: string }
-): Promise<{ message: ChatMessage; session: AuthSession }> {
-  const { data, session: next } = await authedRequest<{ message: ChatMessage }>(
+): Promise<{ message: ChatMessage; clientId: string; session: AuthSession }> {
+  const { clientId, optimisticMessage } = await syncQueue.enqueueChatMessage({
+    conversationId,
+    senderId: session.user.id,
+    text: payload.text,
+    photoDataUrl: payload.photoDataUrl ?? null,
+  });
+  return {
+    message: optimisticMessage,
+    clientId,
     session,
-    `/api/chats/${encodeURIComponent(conversationId)}/messages`,
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }
-  );
-  return { message: data.message, session: next };
+  };
 }
 
 export async function markConversationRead(
@@ -465,8 +785,9 @@ export async function markConversationRead(
   const { session: next } = await authedRequest<{ ok: boolean }>(
     session,
     `/api/chats/${encodeURIComponent(conversationId)}/read`,
-    { method: 'POST' }
+    { method: 'POST', idempotent: true }
   );
+  await invalidateSwrCache(`chats:list:${session.user.id}`);
   return next;
 }
 

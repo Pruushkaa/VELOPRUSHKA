@@ -62,11 +62,23 @@ export function RideTab({
   const activeLocation = settings?.location ?? DEFAULT_CITY;
   const thermalPref: ThermalPreference = settings?.thermalPref ?? 'normal';
 
-  const loadWeatherFor = async (loc: CityLocation) => {
+  const loadWeatherFor = async (loc: CityLocation, forceRefresh = false) => {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchWeather(loc.latitude, loc.longitude);
+      const data = await fetchWeather(
+        loc.latitude,
+        loc.longitude,
+        forceRefresh,
+        (fresh) => {
+          setWeather(fresh);
+          void db.settings.update('default', {
+            location: loc,
+            cachedWeather: fresh,
+            cachedWeatherAt: fresh.updatedAt,
+          });
+        }
+      );
       setWeather(data);
       await db.settings.update('default', {
         location: loc,
@@ -197,7 +209,7 @@ export function RideTab({
     nowHour,
     onOpenCityModal: () => setCityModalOpen(true),
     onGeo: handleUseGeolocation,
-    onRefresh: () => loadWeatherFor(activeLocation),
+    onRefresh: () => loadWeatherFor(activeLocation, true),
     onThermalChange: handleThermalChange,
     onToggleChecklist: toggleChecklist,
     onResetChecklist: () => resetChecklist(),

@@ -49,16 +49,18 @@ export function Header({
               border: '1px solid var(--vh-border)',
             }}
           >
-            <svg viewBox="0 0 32 32" className="w-5 h-5" fill="none">
-              <circle cx="16" cy="16" r="10.5" stroke={cfg.ringStroke} strokeWidth="2" />
+            <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="5.5" cy="15.5" r="3.5" stroke="var(--vh-text)" strokeWidth="1.8" />
+              <circle cx="18.5" cy="15.5" r="3.5" stroke="var(--vh-text)" strokeWidth="1.8" />
               <path
-                d="M11 12.5 L16 21.5 L21 12.5"
+                d="M5.5 15.5 10 9.5h5.5l3 6M5.5 15.5H12L10 9.5M15.5 9.5 12 15.5"
                 stroke="var(--vh-text)"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                strokeWidth="1.7"
               />
-              <circle cx="16" cy="21.5" r="2" fill={cfg.accentHex} />
+              <path d="M10 9.5 9.2 7.5" stroke="var(--vh-text)" strokeWidth="1.7" />
+              <path d="M7.6 7.5h3" stroke={cfg.accentHex} strokeWidth="2" />
+              <path d="M15.5 9.5 14.8 7.5h2.2" stroke={cfg.accentHex} strokeWidth="2" />
+              <circle cx="12" cy="15.5" r="1.2" fill={cfg.accentHex} stroke="none" />
             </svg>
           </div>
           <div>

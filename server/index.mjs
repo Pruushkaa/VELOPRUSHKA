@@ -224,6 +224,7 @@ function stopLiveLocationForUser(userId) {
 function serializeChatMessage(msg) {
   return {
     id: msg.id,
+    clientId: msg.clientId || undefined,
     conversationId: msg.conversationId,
     senderId: msg.senderId,
     text: msg.text || '',
@@ -394,6 +395,7 @@ function serializePost(post, users, viewerId) {
   });
   return {
     id: post.id,
+    clientId: post.clientId || undefined,
     authorId: post.authorId,
     author: buildAuthorCard(author),
     text: post.text || '',
@@ -569,13 +571,20 @@ function computeSummary(backup) {
 const ALLOWED_CAPACITOR_ORIGINS = [
   'https://localhost',
   'capacitor://localhost',
+  'ionic://localhost',
   'http://localhost',
+  'http://localhost:5173',
 ];
 
 function setCors(res, req) {
   const reqOrigin = req?.headers?.origin;
   if (CORS_ORIGIN === '*') {
-    res.setHeader('Access-Control-Allow-Origin', reqOrigin || '*');
+    if (reqOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+    } else if (!res.getHeader('Access-Control-Allow-Origin')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
   } else {
     const allowed = new Set([
       ...CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
@@ -584,17 +593,22 @@ function setCors(res, req) {
     if (reqOrigin && allowed.has(reqOrigin)) {
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
       res.setHeader('Vary', 'Origin');
-    } else {
+    } else if (!res.getHeader('Access-Control-Allow-Origin')) {
       res.setHeader('Access-Control-Allow-Origin', ALLOWED_CAPACITOR_ORIGINS[0]);
     }
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, X-Client-Id, X-Idempotency-Key'
+  );
   res.setHeader('Access-Control-Max-Age', '86400');
 }
 
 function sendJson(res, status, body) {
-  setCors(res);
+  if (!res.getHeader('Access-Control-Allow-Origin')) {
+    setCors(res);
+  }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
 }
@@ -1390,11 +1404,24 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { posts });
     }
 
-    // Create post
+    // Create post (with clientId idempotency protection)
     if (req.method === 'POST' && pathname === '/api/posts') {
       const auth = requireAuth(req, res);
       if (!auth) return;
       const body = await readBody(req);
+      const rawClientId = String(body.clientId || req.headers['x-client-id'] || '').trim();
+      const clientId = rawClientId && rawClientId.length <= 120 ? rawClientId : undefined;
+
+      const existingPosts = loadPosts();
+      if (clientId) {
+        const duplicate = existingPosts.find(
+          (p) => p.authorId === auth.user.id && p.clientId === clientId
+        );
+        if (duplicate) {
+          return sendJson(res, 200, { post: serializePost(duplicate, auth.users, auth.user.id) });
+        }
+      }
+
       const text = String(body.text || '').trim();
       const rawPhotos = Array.isArray(body.photos) ? body.photos : [];
       if (rawPhotos.length > MAX_PHOTOS_PER_POST) {
@@ -1437,6 +1464,7 @@ const server = http.createServer(async (req, res) => {
       const now = new Date().toISOString();
       const post = {
         id: crypto.randomUUID(),
+        ...(clientId ? { clientId } : {}),
         authorId: auth.user.id,
         text,
         photos: savedPhotos,
@@ -1751,6 +1779,20 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { error: 'Нет доступа к этому диалогу.' });
       }
       const body = await readBody(req);
+      const rawClientId = String(body.clientId || req.headers['x-client-id'] || '').trim();
+      const clientId = rawClientId && rawClientId.length <= 120 ? rawClientId : undefined;
+      if (clientId) {
+        const duplicateMsg = store.messages.find(
+          (m) =>
+            m.conversationId === convId &&
+            m.senderId === auth.user.id &&
+            m.clientId === clientId
+        );
+        if (duplicateMsg) {
+          return sendJson(res, 200, { message: serializeChatMessage(duplicateMsg) });
+        }
+      }
+
       const text = String(body.text || '').trim();
       let photoUrl = null;
       if (body.photoDataUrl && typeof body.photoDataUrl === 'string' && body.photoDataUrl.startsWith('data:image/')) {
@@ -1765,6 +1807,7 @@ const server = http.createServer(async (req, res) => {
       const now = new Date().toISOString();
       const msg = {
         id: crypto.randomUUID(),
+        ...(clientId ? { clientId } : {}),
         conversationId: convId,
         senderId: auth.user.id,
         text,

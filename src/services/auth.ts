@@ -1,29 +1,56 @@
-import {
-  CUSTOM_API_URL_STORAGE_KEY,
-  ENV_API_URL,
-  getApiBaseUrl,
-  normalizeBaseUrl,
-  setCustomApiUrl,
-} from '../config/endpoints';
 import { db, exportBackup, importBackup } from '../db';
-import { NetworkTimeoutError, resilientFetch } from '../lib/http';
+import {
+  apiClient,
+  buildHttpStatusError,
+  getEnvDefaults,
+  getNetworkConfig,
+  getTransportStatus,
+  normalizeHttpUrl,
+  normalizeNetworkError,
+  readSwrCacheEntry,
+  realtimeClient,
+  setCustomApiUrl,
+  syncQueue,
+  writeSwrCacheEntry,
+  type ApiRequestOptions,
+  type SwrResult,
+} from '../network';
 import type { AuthSession, AuthUser, BackupData, FriendSummary } from '../types';
 
 const STORAGE_KEY = 'veloprushka_auth_session_v2';
 const LEGACY_STORAGE_KEY = 'veloprushka_auth_session_v1';
-const SERVER_URL_KEY = CUSTOM_API_URL_STORAGE_KEY;
 
-export const DEFAULT_SERVER_URL = ENV_API_URL;
+export const DEFAULT_SERVER_URL = getEnvDefaults().API_URL;
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const LOGIN_REGEX = /^[^\s]{2,64}$/;
 
+type AuthSessionListener = (session: AuthSession | null) => void;
+const sessionListeners = new Set<AuthSessionListener>();
+
+export function subscribeAuthSession(listener: AuthSessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+function notifySessionListeners(session: AuthSession | null): void {
+  for (const fn of sessionListeners) {
+    try {
+      fn(session);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function normalizeServerUrl(raw: string): string {
-  return normalizeBaseUrl(raw, DEFAULT_SERVER_URL);
+  return normalizeHttpUrl(raw, getNetworkConfig().API_URL);
 }
 
 export function getSavedServerUrl(): string {
-  return getApiBaseUrl();
+  return getNetworkConfig().API_URL;
 }
 
 export function saveServerUrl(url: string): string {
@@ -61,17 +88,19 @@ export function saveAuthSession(session: AuthSession | null): void {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     localStorage.removeItem(STORAGE_KEY);
     sessionStorage.removeItem(STORAGE_KEY);
-    if (!session) return;
-    const serialized = JSON.stringify(session);
-    if (session.remember) {
-      localStorage.setItem(STORAGE_KEY, serialized);
-    } else {
-      sessionStorage.setItem(STORAGE_KEY, serialized);
+    if (session) {
+      const serialized = JSON.stringify(session);
+      if (session.remember) {
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } else {
+        sessionStorage.setItem(STORAGE_KEY, serialized);
+      }
+      setCustomApiUrl(session.serverUrl);
     }
-    localStorage.setItem(SERVER_URL_KEY, session.serverUrl);
   } catch {
     // ignore storage errors
   }
+  notifySessionListeners(session);
 }
 
 interface TokenResponse {
@@ -84,75 +113,29 @@ interface TokenResponse {
 export async function rawRequest<T>(
   serverUrl: string,
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestOptions = {},
   accessToken?: string,
-  retries = 2
+  retries?: number
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string; code?: string } }> {
   const base = normalizeServerUrl(serverUrl);
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) || {}),
-  };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  }
-
-  const isUpload =
-    path.includes('/avatar') ||
-    path.includes('/upload') ||
-    path.includes('/sync') ||
-    (typeof options.body === 'string' && options.body.length > 64_000) ||
-    options.body instanceof FormData;
-
-  let res: Response;
-  try {
-    res = await resilientFetch(`${base}${path}`, {
-      ...options,
-      headers,
-      retries,
-      isUpload,
-    });
-  } catch (err) {
-    if (options.signal?.aborted) {
-      throw new Error('Запрос отменён.');
-    }
-    if (err instanceof NetworkTimeoutError) {
-      throw new Error(
-        `Сервер не отвечает (таймаут ${Math.round(err.timeoutMs / 1000)} сек). Проверьте интернет или VPN.`
-      );
-    }
-    throw new Error('Нет связи с сервером. Проверь адрес и интернет.');
-  }
-
-  const text = await res.text();
-  let json: Record<string, unknown> = {};
-  try {
-    json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    // non-JSON response
-  }
-
-  return {
-    ok: res.ok,
-    status: res.status,
-    data: json as T & { error?: string; code?: string },
-  };
+  return apiClient.requestWithStatus<T>(path, {
+    ...options,
+    baseUrl: base,
+    accessToken: accessToken ?? options.accessToken,
+    ...(retries !== undefined ? { retries } : {}),
+  });
 }
 
 async function apiRequest<T>(
   serverUrl: string,
   path: string,
-  options: RequestInit = {}
+  options: ApiRequestOptions = {}
 ): Promise<T> {
-  const { ok, status, data } = await rawRequest<T>(serverUrl, path, options);
-  if (!ok) {
-    const message =
-      typeof data.error === 'string' && data.error
-        ? data.error
-        : `Ошибка сервера (${status})`;
-    throw new Error(message);
-  }
-  return data;
+  const base = normalizeServerUrl(serverUrl);
+  return apiClient.request<T>(path, {
+    ...options,
+    baseUrl: base,
+  });
 }
 
 let inFlightRefresh: { refreshToken: string; promise: Promise<AuthSession> } | null = null;
@@ -162,7 +145,7 @@ function getFresherStoredSession(session: AuthSession): AuthSession {
   if (
     stored &&
     stored.user.id === session.user.id &&
-    stored.serverUrl === session.serverUrl &&
+    normalizeServerUrl(stored.serverUrl) === normalizeServerUrl(session.serverUrl) &&
     stored.accessToken !== session.accessToken
   ) {
     return stored;
@@ -170,7 +153,7 @@ function getFresherStoredSession(session: AuthSession): AuthSession {
   return session;
 }
 
-async function refreshSession(session: AuthSession): Promise<AuthSession> {
+export async function refreshSession(session: AuthSession): Promise<AuthSession> {
   const fresher = getFresherStoredSession(session);
   if (fresher !== session) {
     return fresher;
@@ -181,31 +164,29 @@ async function refreshSession(session: AuthSession): Promise<AuthSession> {
   }
 
   const refreshToken = session.refreshToken;
+  const targetServerUrl = getNetworkConfig().overrides.apiUrl
+    ? getNetworkConfig().API_URL
+    : normalizeServerUrl(session.serverUrl);
+
   const promise = (async () => {
     const { ok, status, data } = await rawRequest<TokenResponse>(
-      session.serverUrl,
+      targetServerUrl,
       '/api/auth/refresh',
       {
         method: 'POST',
-        body: JSON.stringify({ refreshToken }),
+        body: { refreshToken },
       },
       undefined,
       0
     );
     if (!ok || !data.accessToken || !data.refreshToken) {
-      // Only clear local session when the server rejects the refresh token itself.
-      // Keep it on transient errors like 429 (rate limit) or 5xx.
       if (status === 401 || status === 403) {
         saveAuthSession(null);
       }
-      const msg =
-        typeof data.error === 'string' && data.error
-          ? data.error
-          : `Сессия истекла (${status}). Выполните вход снова.`;
-      throw new Error(msg);
+      throw buildHttpStatusError(status, data);
     }
     const updated: AuthSession = {
-      serverUrl: session.serverUrl,
+      serverUrl: targetServerUrl,
       accessToken: data.accessToken,
       refreshToken: data.refreshToken,
       remember: data.remember ?? session.remember,
@@ -228,23 +209,150 @@ async function refreshSession(session: AuthSession): Promise<AuthSession> {
 export async function authedRequest<T>(
   session: AuthSession,
   path: string,
-  options: RequestInit = {}
+  options: ApiRequestOptions = {}
 ): Promise<{ data: T; session: AuthSession }> {
   let active = getFresherStoredSession(session);
+  const effectiveServerUrl = getNetworkConfig().overrides.apiUrl
+    ? getNetworkConfig().API_URL
+    : normalizeServerUrl(active.serverUrl);
+
+  if (effectiveServerUrl !== active.serverUrl) {
+    active = { ...active, serverUrl: effectiveServerUrl };
+  }
+
   let res = await rawRequest<T>(active.serverUrl, path, options, active.accessToken);
   if (res.status === 401 && active.refreshToken) {
     active = await refreshSession(active);
     res = await rawRequest<T>(active.serverUrl, path, options, active.accessToken);
   }
   if (!res.ok) {
-    const message =
-      typeof res.data.error === 'string' && res.data.error
-        ? res.data.error
-        : `Ошибка сервера (${res.status})`;
-    throw new Error(message);
+    throw buildHttpStatusError(res.status, res.data);
   }
   return { data: res.data, session: active };
 }
+
+/**
+ * Authenticated GET with Stale-While-Revalidate (SWR) IndexedDB caching and automatic 401 token refresh.
+ */
+export async function authedGetSwr<T>(
+  session: AuthSession,
+  path: string,
+  options: {
+    cacheKey: string;
+    ttlMs?: number;
+    staleTtlMs?: number;
+    forceRefresh?: boolean;
+    onRevalidate?: (fresh: T, nextSession: AuthSession) => void;
+    signal?: AbortSignal;
+  }
+): Promise<SwrResult<T> & { session: AuthSession }> {
+  const {
+    cacheKey,
+    ttlMs = 2 * 60 * 1000,
+    staleTtlMs = 7 * 24 * 60 * 60 * 1000,
+    forceRefresh = false,
+    onRevalidate,
+    signal,
+  } = options;
+
+  const cached = await readSwrCacheEntry<T>(cacheKey);
+
+  if (cached && !cached.stale && !forceRefresh) {
+    return {
+      data: cached.data,
+      fromCache: true,
+      stale: false,
+      savedAt: cached.savedAt,
+      session,
+    };
+  }
+
+  const transport = getTransportStatus();
+  const isOffline =
+    !forceRefresh &&
+    (!transport.connected || (typeof navigator !== 'undefined' && navigator.onLine === false));
+
+  if (cached && isOffline) {
+    return {
+      data: cached.data,
+      fromCache: true,
+      stale: true,
+      savedAt: cached.savedAt,
+      session,
+    };
+  }
+
+  if (cached && cached.stale && !forceRefresh && onRevalidate) {
+    void authedRequest<T>(session, path, { method: 'GET', signal })
+      .then(async ({ data, session: next }) => {
+        await writeSwrCacheEntry(cacheKey, data, ttlMs, staleTtlMs);
+        onRevalidate(data, next);
+      })
+      .catch(() => {});
+
+    return {
+      data: cached.data,
+      fromCache: true,
+      stale: true,
+      savedAt: cached.savedAt,
+      session,
+    };
+  }
+
+  try {
+    const { data, session: next } = await authedRequest<T>(session, path, {
+      method: 'GET',
+      signal,
+    });
+    await writeSwrCacheEntry(cacheKey, data, ttlMs, staleTtlMs);
+    return {
+      data,
+      fromCache: false,
+      stale: false,
+      savedAt: Date.now(),
+      session: next,
+    };
+  } catch (err) {
+    const netErr = normalizeNetworkError(err);
+    if (
+      cached &&
+      netErr.code !== 'ABORTED' &&
+      netErr.code !== 'AUTH_ERROR' &&
+      (netErr.isOffline || netErr.code === 'TIMEOUT' || netErr.code === 'SERVER_ERROR')
+    ) {
+      return {
+        data: cached.data,
+        fromCache: true,
+        stale: true,
+        savedAt: cached.savedAt,
+        session,
+      };
+    }
+    throw netErr;
+  }
+}
+
+// Wire OfflineSyncQueue & Realtime WebSocket token refresher once at startup
+syncQueue.configure({
+  getSession: loadAuthSession,
+  onSessionUpdated: (updated) => {
+    saveAuthSession(updated);
+  },
+  authedRequest,
+  exportLocalBackup: exportBackup,
+});
+
+realtimeClient.setTokenRefresher(async (expiredSession) => {
+  try {
+    return await refreshSession(expiredSession);
+  } catch (err) {
+    const netErr = normalizeNetworkError(err);
+    if (netErr.code === 'AUTH_ERROR' || netErr.code === 'FORBIDDEN') {
+      return null;
+    }
+    return loadAuthSession();
+  }
+});
 
 export async function checkServerHealth(serverUrl: string): Promise<{
   ok: boolean;
@@ -266,13 +374,13 @@ export async function registerAccount(params: {
   const remember = params.remember !== false;
   const res = await apiRequest<TokenResponse>(serverUrl, '/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       email: params.email.trim().toLowerCase(),
       password: params.password,
       displayName: params.displayName?.trim() || undefined,
       inviteCode: params.inviteCode?.trim() || undefined,
       remember,
-    }),
+    },
   });
   const session: AuthSession = {
     serverUrl,
@@ -294,11 +402,11 @@ export async function loginAccount(params: {
   const serverUrl = normalizeServerUrl(params.serverUrl);
   const res = await apiRequest<TokenResponse>(serverUrl, '/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       email: params.email.trim().toLowerCase(),
       password: params.password,
       remember: params.remember,
-    }),
+    },
   });
   const session: AuthSession = {
     serverUrl,
@@ -312,13 +420,18 @@ export async function loginAccount(params: {
 }
 
 export async function fetchCurrentUser(session: AuthSession): Promise<AuthSession> {
-  const { data, session: next } = await authedRequest<{ user: AuthUser }>(
+  const { data, session: next, fromCache } = await authedGetSwr<{ user: AuthUser }>(
     session,
     '/api/auth/me',
-    { method: 'GET' }
+    {
+      cacheKey: `auth:me:${session.user.id}`,
+      ttlMs: 60 * 1000,
+    }
   );
   const updated: AuthSession = { ...next, user: data.user };
-  saveAuthSession(updated);
+  if (!fromCache) {
+    saveAuthSession(updated);
+  }
   return updated;
 }
 
@@ -332,11 +445,11 @@ export async function changePassword(
     '/api/auth/password',
     {
       method: 'POST',
-      body: JSON.stringify({
+      body: {
         currentPassword,
         newPassword,
         remember: session.remember,
-      }),
+      },
     }
   );
   const updated: AuthSession = {
@@ -359,7 +472,7 @@ export async function requestPasswordReset(
     '/api/auth/forgot-password',
     {
       method: 'POST',
-      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      body: { email: email.trim().toLowerCase() },
     }
   );
   return { message: res.message };
@@ -375,7 +488,7 @@ export async function confirmPasswordReset(
     '/api/auth/reset-password',
     {
       method: 'POST',
-      body: JSON.stringify({ token: token.trim(), newPassword }),
+      body: { token: token.trim(), newPassword },
     }
   );
   return { message: res.message };
@@ -383,7 +496,7 @@ export async function confirmPasswordReset(
 
 export async function logoutAccount(session: AuthSession): Promise<void> {
   try {
-    await authedRequest(session, '/api/auth/logout', { method: 'POST' });
+    await authedRequest(session, '/api/auth/logout', { method: 'POST', retries: 0 });
   } catch {
     // Always clear local session even if server is unreachable
   }
@@ -403,7 +516,8 @@ export async function pushSyncData(session: AuthSession): Promise<AuthSession> {
     user: AuthUser;
   }>(session, '/api/sync', {
     method: 'PUT',
-    body: JSON.stringify({ data: backup }),
+    body: { data: backup },
+    isUpload: true,
   });
   const updated: AuthSession = { ...next, user: data.user };
   saveAuthSession(updated);
@@ -417,7 +531,7 @@ export async function pullSyncData(session: AuthSession): Promise<{
   const { data, session: next } = await authedRequest<{
     updatedAt: string | null;
     data: BackupData;
-  }>(session, '/api/sync', { method: 'GET' });
+  }>(session, '/api/sync', { method: 'GET', isUpload: true });
   await importBackup(data.data);
   const updated: AuthSession = {
     ...next,
@@ -435,10 +549,13 @@ export async function fetchFriends(session: AuthSession): Promise<{
   friends: FriendSummary[];
   session: AuthSession;
 }> {
-  const { data, session: next } = await authedRequest<{ friends: FriendSummary[] }>(
+  const { data, session: next } = await authedGetSwr<{ friends: FriendSummary[] }>(
     session,
     '/api/friends',
-    { method: 'GET' }
+    {
+      cacheKey: `friends:summary:${session.user.id}`,
+      ttlMs: 2 * 60 * 1000,
+    }
   );
   return {
     friends: Array.isArray(data.friends) ? data.friends : [],

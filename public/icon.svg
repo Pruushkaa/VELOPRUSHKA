@@ -1,10 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <rect width="512" height="512" rx="112" fill="#09090B"/>
   <rect x="24" y="24" width="464" height="464" rx="92" stroke="#27272A" stroke-width="8"/>
-  <!-- Stylized V + cycling telemetry arc -->
-  <path d="M128 336 A144 144 0 1 1 384 336" stroke="#27272A" stroke-width="20" stroke-linecap="round"/>
-  <path d="M128 336 A144 144 0 0 1 320 124" stroke="#A3E635" stroke-width="20" stroke-linecap="round"/>
-  <path d="M156 196 L256 364 L356 196" stroke="#F4F4F5" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="364" r="14" fill="#A3E635"/>
-  <circle cx="320" cy="124" r="14" fill="#A3E635"/>
+  <!-- Minimalist bicycle -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- Wheels -->
+    <circle cx="144" cy="316" r="68" stroke="#F4F4F5" stroke-width="26"/>
+    <circle cx="368" cy="316" r="68" stroke="#F4F4F5" stroke-width="26"/>
+    <!-- Diamond frame -->
+    <path d="M144 316 L232 214 L334 214 L368 316" stroke="#F4F4F5" stroke-width="24"/>
+    <path d="M144 316 L256 316 L232 214" stroke="#F4F4F5" stroke-width="24"/>
+    <path d="M334 214 L256 316" stroke="#F4F4F5" stroke-width="24"/>
+    <!-- Seatpost & saddle -->
+    <path d="M232 214 L218 174" stroke="#F4F4F5" stroke-width="22"/>
+    <path d="M196 174 L240 174" stroke="#A3E635" stroke-width="24"/>
+    <!-- Stem & handlebar -->
+    <path d="M334 214 L322 174 L356 174" stroke="#A3E635" stroke-width="24"/>
+    <!-- Bottom bracket accent -->
+    <circle cx="256" cy="316" r="16" fill="#A3E635"/>
+  </g>
 </svg>

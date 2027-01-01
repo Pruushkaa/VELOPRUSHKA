@@ -1,60 +1,35 @@
 import L from 'leaflet';
 import {
-  TILES_DARK_FALLBACK_URLS,
-  TILES_DARK_PRIMARY_URL,
-  TILES_FALLBACK_URLS,
-  TILES_PRIMARY_URL,
-} from '../config/endpoints';
-import { resilientFetch } from '../lib/http';
+  apiClient,
+  getActiveTileMirrorIndex,
+  getActiveTileMirrorUrl,
+  getThemeTileGroup,
+  getTileMirrorsForGroup,
+  getTileMirrorsForTheme,
+  reportTileMirrorError,
+  reportTileMirrorSuccess,
+  resetTileMirrors,
+  type TileMirrorGroup,
+} from '../network';
 import type { DesignTheme } from '../types';
 
 export const MAP_TILE_CACHE_NAME = 'veloprushka-map-tiles-v2';
 
-// Kept exported for backwards compatibility with existing imports
-export const OSM_FR_TILE_URL = TILES_PRIMARY_URL;
-export const ESRI_DARK_TILE_URL = TILES_DARK_PRIMARY_URL;
+const TILE_TIMEOUT_MS = 7_000;
 
-const TILE_TIMEOUT_MS = 7000;
-const MIRROR_FAIL_THRESHOLD = 3;
+export { resetTileMirrors };
 
-// Active mirror index per theme group ('light' | 'dark')
-const activeMirrorIndex: Record<'light' | 'dark', number> = {
-  light: 0,
-  dark: 0,
-};
-const consecutiveMirrorErrors: Record<'light' | 'dark', number> = {
-  light: 0,
-  dark: 0,
-};
-
-// Clean up legacy v1 cache (e.g. CartoDB API key placeholder tiles)
+// Clean up legacy v1 cache if present
 if (typeof caches !== 'undefined') {
   void caches.delete('veloprushka-map-tiles-v1').catch(() => {});
 }
 
 export function getTileMirrorList(theme: DesignTheme): string[] {
-  if (theme === 'heritage') {
-    return [TILES_DARK_PRIMARY_URL, ...TILES_DARK_FALLBACK_URLS];
-  }
-  return [TILES_PRIMARY_URL, ...TILES_FALLBACK_URLS];
-}
-
-export function getActiveTileMirrorIndex(theme: DesignTheme): number {
-  return activeMirrorIndex[theme === 'heritage' ? 'dark' : 'light'];
-}
-
-export function resetTileMirrors(): void {
-  activeMirrorIndex.light = 0;
-  activeMirrorIndex.dark = 0;
-  consecutiveMirrorErrors.light = 0;
-  consecutiveMirrorErrors.dark = 0;
+  return getTileMirrorsForTheme(theme);
 }
 
 export function getMapTileUrl(theme: DesignTheme): string {
-  const group = theme === 'heritage' ? 'dark' : 'light';
-  const mirrors = getTileMirrorList(theme);
-  const idx = activeMirrorIndex[group] % mirrors.length;
-  return mirrors[idx];
+  return getActiveTileMirrorUrl(theme);
 }
 
 export function getMapTileClassName(theme: DesignTheme): string {
@@ -73,42 +48,38 @@ function buildTileUrlFromTemplate(template: string, coords: L.Coords): string {
     .replace('{y}', String(coords.y));
 }
 
-function recordTileSuccess(group: 'light' | 'dark'): void {
-  consecutiveMirrorErrors[group] = 0;
-}
-
-function recordTileError(group: 'light' | 'dark', mirrorsCount: number): boolean {
-  if (mirrorsCount <= 1) return false;
-  consecutiveMirrorErrors[group] += 1;
-  if (consecutiveMirrorErrors[group] >= MIRROR_FAIL_THRESHOLD) {
-    consecutiveMirrorErrors[group] = 0;
-    activeMirrorIndex[group] = (activeMirrorIndex[group] + 1) % mirrorsCount;
-    return true;
-  }
-  return false;
-}
-
 /**
- * Leaflet TileLayer with:
- * - Cache Storage persistence for instant offline reloads inside Capacitor WebView / PWA
- * - Automatic failover to backup tile mirrors after 3 consecutive errors/timeouts
+ * Leaflet TileLayer integrated with `src/network/config.ts`:
+ * - Cache Storage persistence for instant offline rendering inside Android WebView / PWA
+ * - Automatic failover across `TILES_URLS` mirrors after 3 consecutive errors/timeouts
  */
 class CachedTileLayer extends L.TileLayer {
-  private readonly themeGroup: 'light' | 'dark';
-  private readonly mirrors: string[];
+  private readonly themeGroup: TileMirrorGroup;
 
   constructor(theme: DesignTheme, options: L.TileLayerOptions = {}) {
-    const group = theme === 'heritage' ? 'dark' : 'light';
-    const mirrors = getTileMirrorList(theme);
-    const initialUrl = mirrors[activeMirrorIndex[group] % mirrors.length];
+    const group = getThemeTileGroup(theme);
+    const initialUrl = getActiveTileMirrorUrl(group);
     super(initialUrl, options);
     this.themeGroup = group;
-    this.mirrors = mirrors;
+  }
+
+  private getMirrors(): string[] {
+    return getTileMirrorsForGroup(this.themeGroup);
   }
 
   private getCurrentMirrorUrl(coords: L.Coords): string {
-    const idx = activeMirrorIndex[this.themeGroup] % this.mirrors.length;
-    return buildTileUrlFromTemplate(this.mirrors[idx], coords);
+    const mirrors = this.getMirrors();
+    const idx = getActiveTileMirrorIndex(this.themeGroup) % mirrors.length;
+    return buildTileUrlFromTemplate(mirrors[idx], coords);
+  }
+
+  private getNextFallbackUrl(coords: L.Coords, switchedToIndex?: number): string {
+    const mirrors = this.getMirrors();
+    const nextIdx =
+      switchedToIndex !== undefined
+        ? switchedToIndex % mirrors.length
+        : (getActiveTileMirrorIndex(this.themeGroup) + 1) % mirrors.length;
+    return buildTileUrlFromTemplate(mirrors[nextIdx], coords);
   }
 
   createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
@@ -134,19 +105,16 @@ class CachedTileLayer extends L.TileLayer {
     const loadDirect = (url: string) => {
       tile.onload = () => {
         cleanupObjectUrl();
-        recordTileSuccess(this.themeGroup);
+        reportTileMirrorSuccess(this.themeGroup);
         done(undefined, tile);
       };
       tile.onerror = () => {
         cleanupObjectUrl();
-        const switched = recordTileError(this.themeGroup, this.mirrors.length);
-        if (!triedFallback && this.mirrors.length > 1) {
+        const mirrors = this.getMirrors();
+        const { switched, activeIndex } = reportTileMirrorError(this.themeGroup);
+        if (!triedFallback && mirrors.length > 1) {
           triedFallback = true;
-          const nextIdx = switched
-            ? activeMirrorIndex[this.themeGroup]
-            : (activeMirrorIndex[this.themeGroup] + 1) % this.mirrors.length;
-          const fallbackUrl = buildTileUrlFromTemplate(this.mirrors[nextIdx], coords);
-          tile.src = fallbackUrl;
+          tile.src = this.getNextFallbackUrl(coords, switched ? activeIndex : undefined);
           return;
         }
         done(new Error('Tile load error'), tile);
@@ -163,18 +131,16 @@ class CachedTileLayer extends L.TileLayer {
 
     tile.onload = () => {
       cleanupObjectUrl();
-      recordTileSuccess(this.themeGroup);
+      reportTileMirrorSuccess(this.themeGroup);
       done(undefined, tile);
     };
     tile.onerror = () => {
       cleanupObjectUrl();
-      const switched = recordTileError(this.themeGroup, this.mirrors.length);
-      if (!triedFallback && this.mirrors.length > 1) {
+      const mirrors = this.getMirrors();
+      const { switched, activeIndex } = reportTileMirrorError(this.themeGroup);
+      if (!triedFallback && mirrors.length > 1) {
         triedFallback = true;
-        const nextIdx = switched
-          ? activeMirrorIndex[this.themeGroup]
-          : (activeMirrorIndex[this.themeGroup] + 1) % this.mirrors.length;
-        loadDirect(buildTileUrlFromTemplate(this.mirrors[nextIdx], coords));
+        loadDirect(this.getNextFallbackUrl(coords, switched ? activeIndex : undefined));
         return;
       }
       done(new Error('Tile load error'), tile);
@@ -191,7 +157,7 @@ class CachedTileLayer extends L.TileLayer {
           return;
         }
 
-        const res = await resilientFetch(primaryUrl, {
+        const res = await apiClient.raw(primaryUrl, {
           mode: 'cors',
           timeoutMs: TILE_TIMEOUT_MS,
           retries: 0,
@@ -199,7 +165,7 @@ class CachedTileLayer extends L.TileLayer {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-        recordTileSuccess(this.themeGroup);
+        reportTileMirrorSuccess(this.themeGroup);
         const clone = res.clone();
         const blob = await res.blob();
         objectUrl = URL.createObjectURL(blob);
@@ -207,14 +173,11 @@ class CachedTileLayer extends L.TileLayer {
         void cache.put(primaryUrl, clone);
       })
       .catch(() => {
-        const switched = recordTileError(this.themeGroup, this.mirrors.length);
-        if (this.mirrors.length > 1 && !triedFallback) {
+        const mirrors = this.getMirrors();
+        const { switched, activeIndex } = reportTileMirrorError(this.themeGroup);
+        if (mirrors.length > 1 && !triedFallback) {
           triedFallback = true;
-          const nextIdx = switched
-            ? activeMirrorIndex[this.themeGroup]
-            : (activeMirrorIndex[this.themeGroup] + 1) % this.mirrors.length;
-          const fallbackUrl = buildTileUrlFromTemplate(this.mirrors[nextIdx], coords);
-          loadDirect(fallbackUrl);
+          loadDirect(this.getNextFallbackUrl(coords, switched ? activeIndex : undefined));
         } else {
           loadDirect(primaryUrl);
         }
@@ -230,8 +193,8 @@ export function createFastTileLayer(
 ): L.TileLayer {
   const className = getMapTileClassName(theme);
   return new CachedTileLayer(theme, {
-    subdomains: theme === 'heritage' ? undefined : 'abc',
-    maxZoom: theme === 'heritage' ? 16 : 19,
+    subdomains: 'abc',
+    maxZoom: theme === 'heritage' ? 18 : 19,
     detectRetina: false,
     keepBuffer: 4,
     updateWhenZooming: false,

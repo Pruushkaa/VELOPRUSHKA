@@ -6,6 +6,7 @@ import {
   CONDITION_MULTIPLIERS,
 } from '../db';
 import { hapticLight, hapticSuccess } from '../lib/motion';
+import { syncQueue } from '../network';
 import type { Bike, ComponentItem, WeatherCondition } from '../types';
 import { BottomSheet } from './ui/BottomSheet';
 
@@ -14,11 +15,18 @@ interface AddRideModalProps {
   onClose: () => void;
   bike?: Bike;
   chainLube?: ComponentItem;
+  isSignedIn?: boolean;
 }
 
 const PRESETS = [10, 20, 35, 50, 75];
 
-export function AddRideModal({ open, onClose, bike, chainLube }: AddRideModalProps) {
+export function AddRideModal({
+  open,
+  onClose,
+  bike,
+  chainLube,
+  isSignedIn = false,
+}: AddRideModalProps) {
   const [distance, setDistance] = useState('25');
   const [avgSpeed, setAvgSpeed] = useState('');
   const [condition, setCondition] = useState<WeatherCondition>('dry');
@@ -53,12 +61,22 @@ export function AddRideModal({ open, onClose, bike, chainLube }: AddRideModalPro
     setSaving(true);
     setError('');
     try {
-      await addRideTransaction({
+      const savedRide = await addRideTransaction({
         bikeId: bike.id,
         distanceKm: parsedDist,
         avgSpeedKmh: parsedSpeed,
         condition,
       });
+      if (isSignedIn) {
+        await syncQueue.enqueueRideSync({
+          clientId: savedRide.clientId,
+          rideLocalId: savedRide.id,
+          bikeId: bike.id,
+          distanceKm: savedRide.distanceKm,
+          avgSpeedKmh: savedRide.avgSpeedKmh,
+          condition,
+        });
+      }
       hapticSuccess();
       setAvgSpeed('');
       onClose();

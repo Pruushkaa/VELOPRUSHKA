@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  AlertCircle,
   Bike,
+  Clock,
   Gauge,
   Heart,
   MessageCircle,
@@ -72,12 +74,13 @@ export function PostCard({
   const [commentText, setCommentText] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const isPendingLocal = Boolean(post.deliveryStatus && post.deliveryStatus !== 'sent');
   const resolvedPhotos = post.photos
     .map((p) => resolveMediaUrl(serverUrl, p))
     .filter((u): u is string => Boolean(u));
 
   const handleLike = async () => {
-    if (busy) return;
+    if (busy || isPendingLocal) return;
     setBusy(true);
     try {
       await onToggleLike(post.id);
@@ -132,15 +135,37 @@ export function PostCard({
             <p className="text-sm font-bold leading-tight truncate" style={{ color: 'var(--vh-text)' }}>
               {post.author.displayName}
             </p>
-            <p className="text-[10px] truncate" style={{ color: 'var(--vh-text-muted)' }}>
-              {post.author.nickname ? `@${post.author.nickname} · ` : ''}
-              {formatRelativeTime(post.createdAt)}
-              {post.updatedAt !== post.createdAt ? ' (изм.)' : ''}
+            <p className="text-[10px] truncate flex items-center gap-1" style={{ color: 'var(--vh-text-muted)' }}>
+              <span>
+                {post.author.nickname ? `@${post.author.nickname} · ` : ''}
+                {formatRelativeTime(post.createdAt)}
+                {post.updatedAt !== post.createdAt ? ' (изм.)' : ''}
+              </span>
+              {isPendingLocal && (
+                <span
+                  className="inline-flex items-center gap-0.5 font-semibold"
+                  style={{
+                    color:
+                      post.deliveryStatus === 'failed' ? 'var(--vh-danger)' : 'var(--vh-warn)',
+                  }}
+                >
+                  ·{' '}
+                  {post.deliveryStatus === 'failed' ? (
+                    <>
+                      <AlertCircle className="w-2.5 h-2.5" /> не отправлено
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="w-2.5 h-2.5" /> в очереди
+                    </>
+                  )}
+                </span>
+              )}
             </p>
           </div>
         </button>
 
-        {post.canEdit && (
+        {(post.canEdit || isPendingLocal) && (
           <div className="relative">
             <button
               type="button"
@@ -156,17 +181,19 @@ export function PostCard({
                 className="absolute right-0 top-9 z-20 w-40 rounded-xl shadow-lg border py-1"
                 style={{ backgroundColor: 'var(--vh-surface)', borderColor: 'var(--vh-border)' }}
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setEditing(true);
-                  }}
-                  className="w-full px-3 py-2 text-xs font-semibold flex items-center gap-2 hover:opacity-80"
-                  style={{ color: 'var(--vh-text)' }}
-                >
-                  <Pencil className="w-3.5 h-3.5" /> Редактировать
-                </button>
+                {!isPendingLocal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setEditing(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs font-semibold flex items-center gap-2 hover:opacity-80"
+                    style={{ color: 'var(--vh-text)' }}
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Редактировать
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

@@ -48,24 +48,21 @@ const TAB_ORDER: Record<TabId, number> = {
   tools: 3,
   social: 4,
 };
-import { fetchCurrentUser, loadAuthSession, pushSyncData } from './services/auth';
+import {
+  realtimeClient,
+  startNetworkLifecycleMonitor,
+  syncQueue,
+} from './network';
+import {
+  fetchCurrentUser,
+  loadAuthSession,
+  subscribeAuthSession,
+} from './services/auth';
 import { getCurrentLocationSafe } from './services/location';
-import { startNetworkMonitor } from './services/networkMonitor';
 import {
-  clearPendingRides,
-  getPendingMessages,
-  getPendingPosts,
-  getPendingRides,
-  removePendingMessage,
-  removePendingPost,
-} from './services/offlineQueue';
-import { realtimeClient } from './services/realtime';
-import {
-  createPost,
   detectInviteCodeFromLocation,
   fetchLiveFriends,
   pushLiveLocation,
-  sendChatMessage,
   stopLiveLocation,
 } from './services/social';
 import {
@@ -266,61 +263,27 @@ export default function App() {
     };
   }, [authSession, isSharingLocation, liveHudOpen, sendLivePosition]);
 
-  // Flush offline-queued rides, posts, and messages when online or after VPN switch
-  const syncPendingRides = useCallback(async (sessionToUse: AuthSession) => {
-    let activeSession = sessionToUse;
-    if (getPendingRides().length > 0) {
-      try {
-        activeSession = await pushSyncData(activeSession);
-        clearPendingRides();
-        setAuthSession(activeSession);
-      } catch {
-        // keep queued for next online event
-      }
-    }
-
-    const pendingPosts = getPendingPosts();
-    for (const draft of pendingPosts) {
-      try {
-        const res = await createPost(activeSession, {
-          text: draft.text,
-          photos: draft.photos,
-          rideCard: draft.rideCard ?? undefined,
-        });
-        activeSession = res.session;
-        removePendingPost(draft.id);
-        setAuthSession(activeSession);
-      } catch {
-        break;
-      }
-    }
-
-    const pendingMessages = getPendingMessages();
-    for (const msg of pendingMessages) {
-      try {
-        const res = await sendChatMessage(activeSession, msg.conversationId, { text: msg.text });
-        activeSession = res.session;
-        removePendingMessage(msg.id);
-        setAuthSession(activeSession);
-      } catch {
-        break;
-      }
-    }
+  // Keep authSession synchronized with background token refreshes & syncQueue updates
+  useEffect(() => {
+    return subscribeAuthSession((next) => {
+      setAuthSession(next);
+    });
   }, []);
 
+  // Unified @capacitor/network + @capacitor/app + WebSocket + syncQueue lifecycle monitor
   useEffect(() => {
-    const monitor = startNetworkMonitor(() => {
-      if (authSession) {
-        void syncPendingRides(authSession);
-      }
-    });
-    if (authSession) {
-      void syncPendingRides(authSession);
-    }
+    void syncQueue.init();
+    const monitor = startNetworkLifecycleMonitor();
     return () => {
       monitor.stop();
     };
-  }, [authSession, syncPendingRides]);
+  }, []);
+
+  useEffect(() => {
+    if (authSession) {
+      void syncQueue.flush();
+    }
+  }, [authSession?.user.id]);
 
   useEffect(() => {
     seedDatabaseIfNeeded().then(() => setReady(true));
@@ -544,14 +507,7 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      <NetworkStatusBanner
-        onRetry={() => {
-          realtimeClient.forceReconnect();
-          if (authSession) {
-            void syncPendingRides(authSession);
-          }
-        }}
-      />
+      <NetworkStatusBanner />
 
       <BottomNav
         activeTab={activeTab}
@@ -567,6 +523,7 @@ export default function App() {
             onClose={() => setAddRideOpen(false)}
             bike={activeBike}
             chainLube={chainLube}
+            isSignedIn={Boolean(authSession)}
           />
         </Suspense>
       )}
@@ -668,7 +625,7 @@ export default function App() {
             defaultKeepAwake={settings?.keepAwakeEnabled ?? true}
             onRideSaved={() => {
               if (authSession) {
-                void syncPendingRides(authSession);
+                void syncQueue.flush();
               }
             }}
           />

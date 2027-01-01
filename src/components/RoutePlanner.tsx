@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { BookmarkPlus, Check, Download, MessageSquare, Navigation, Radio, RotateCcw, Trash2, X } from 'lucide-react';
 import { exportCleanedGpx } from '../services/gpx';
-import { ROUTING_API_URL } from '../config/endpoints';
-import { resilientFetch } from '../lib/http';
+import { apiClient, getNetworkConfig } from '../network';
 import { createFastTileLayer } from '../services/mapTiles';
 import { saveRouteToLibrary } from '../services/routeLibrary';
 import { formatSecondsAgo, resolveMediaUrl } from '../services/social';
@@ -195,11 +194,17 @@ export function RoutePlanner({
     const run = async () => {
       setRouting(true);
       try {
+        const { ROUTING_URL } = getNetworkConfig();
         const coordStr = waypoints.map((w) => `${w.lon},${w.lat}`).join(';');
-        const url = `${ROUTING_API_URL}/${coordStr}?overview=full&geometries=geojson`;
-        const res = await resilientFetch(url, { signal: controller.signal, timeoutMs: 10000, retries: 2 });
-        if (!res.ok) throw new Error('OSRM error');
-        const json = await res.json();
+        const url = `${ROUTING_URL}/${coordStr}?overview=full&geometries=geojson`;
+        const json = await apiClient.get<{
+          routes?: Array<{ distance?: number; geometry?: { coordinates?: [number, number][] } }>;
+        }>(url, {
+          signal: controller.signal,
+          timeoutMs: 10_000,
+          retries: 2,
+          trackNetworkState: false,
+        });
         const route = json.routes?.[0];
         if (route?.geometry?.coordinates) {
           const pts = route.geometry.coordinates.map(([lon, lat]: [number, number]) => ({

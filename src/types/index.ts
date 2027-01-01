@@ -89,6 +89,7 @@ export interface RideSplit {
 
 export interface Ride {
   id?: number;
+  clientId?: string;
   bikeId: number;
   date: string;
   distanceKm: number;
@@ -263,12 +264,14 @@ export interface LiveFriend {
 
 export interface ChatMessage {
   id: string;
+  clientId?: string;
   conversationId: string;
   senderId: string;
   text: string;
   photoUrl: string | null;
   createdAt: string;
   readBy: string[];
+  deliveryStatus?: 'pending' | 'syncing' | 'failed' | 'sent';
 }
 
 export interface ChatConversation {
@@ -302,6 +305,7 @@ export interface PostComment {
 
 export interface SocialPost {
   id: string;
+  clientId?: string;
   authorId: string;
   author: SocialAuthor;
   text: string;
@@ -314,6 +318,7 @@ export interface SocialPost {
   canEdit: boolean;
   createdAt: string;
   updatedAt: string;
+  deliveryStatus?: 'pending' | 'syncing' | 'failed' | 'sent';
 }
 
 export interface FriendSummary {

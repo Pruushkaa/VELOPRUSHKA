@@ -11,12 +11,7 @@ import {
 import { hapticLight, springSmooth, springSnappy, staggerContainer, staggerItem, tapScale } from '../../lib/motion';
 import { FeedShimmerSkeleton } from '../ui/ShimmerSkeleton';
 import { getSavedServerUrl } from '../../services/auth';
-import {
-  enqueuePendingPost,
-  getPendingPosts,
-  removePendingPost,
-} from '../../services/offlineQueue';
-import { realtimeClient } from '../../services/realtime';
+import { getTransportStatus, realtimeClient, syncQueue } from '../../network';
 import {
   acceptFriendRequest,
   addPostComment,
@@ -120,16 +115,16 @@ export function SocialHub({
     }, 3200);
   }, []);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (forceRefresh = false) => {
     if (!session) return;
     setLoading(true);
     setLoadError(null);
     try {
       const [meRes, feedRes, friendsRes, chatsRes] = await Promise.all([
-        fetchMyProfile(session),
-        fetchFeed(session),
-        fetchFriendsManage(session),
-        fetchConversations(session),
+        fetchMyProfile(session, { forceRefresh }),
+        fetchFeed(session, { forceRefresh }),
+        fetchFriendsManage(session, { forceRefresh }),
+        fetchConversations(session, { forceRefresh }),
       ]);
       setMyProfile(meRes.profile);
       setMyPosts(meRes.posts);
@@ -152,46 +147,51 @@ export function SocialHub({
 
   useEffect(() => {
     if (session && !isRecordingRide) {
-      void loadAll();
+      void loadAll(false);
     }
   }, [session?.user.id, isRecordingRide]);
 
-  // Flush offline-queued post drafts automatically when back online
+  // Reconcile optimistic IndexedDB mutations (posts, profile, chats) when background syncQueue finishes
   useEffect(() => {
     if (!session) return;
-    const flushDrafts = async () => {
-      const drafts = getPendingPosts();
-      if (drafts.length === 0) return;
-      let active = session;
-      let publishedCount = 0;
-      for (const draft of drafts) {
-        try {
-          const { post, session: next } = await createPost(active, {
-            text: draft.text,
-            photos: draft.photos,
-            rideCard: draft.rideCard ?? null,
-          });
-          active = next;
-          removePendingPost(draft.id);
-          setMyPosts((prev) => [post, ...prev]);
-          setFeedPosts((prev) => [post, ...prev]);
-          publishedCount += 1;
-        } catch {
-          break; // still offline / server error — retry next time
+    return syncQueue.subscribeEvents((ev) => {
+      if (ev.type === 'post:synced') {
+        const replaceOptimistic = (list: SocialPost[]) => {
+          const withoutDup = list.filter(
+            (p) => p.id !== ev.post.id || p.id === ev.clientId
+          );
+          const found = withoutDup.some(
+            (p) => p.id === ev.clientId || p.clientId === ev.clientId
+          );
+          if (found) {
+            return withoutDup.map((p) =>
+              p.id === ev.clientId || p.clientId === ev.clientId ? ev.post : p
+            );
+          }
+          return [ev.post, ...withoutDup];
+        };
+        setMyPosts(replaceOptimistic);
+        setFeedPosts(replaceOptimistic);
+      } else if (ev.type === 'profile:synced') {
+        setMyProfile(ev.profile);
+        if (ev.session.accessToken !== session.accessToken) {
+          onSessionChange(ev.session);
         }
+      } else if (ev.type === 'chat:synced') {
+        setConversations((prev) => {
+          const found = prev.find((c) => c.id === ev.conversationId);
+          if (!found) return prev;
+          const updated: ChatConversation = {
+            ...found,
+            lastMessage: ev.message,
+            updatedAt: ev.message.createdAt,
+          };
+          return [updated, ...prev.filter((c) => c.id !== ev.conversationId)];
+        });
+      } else if (ev.type === 'task:failed') {
+        showNotice(ev.error, 'err');
       }
-      if (publishedCount > 0) {
-        if (active.accessToken !== session.accessToken) onSessionChange(active);
-        setMyProfile((prev) =>
-          prev ? { ...prev, postsCount: prev.postsCount + publishedCount } : prev
-        );
-        showNotice(`Отправлено из офлайн-очереди постов: ${publishedCount}`);
-      }
-    };
-
-    void flushDrafts();
-    window.addEventListener('online', flushDrafts);
-    return () => window.removeEventListener('online', flushDrafts);
+    });
   }, [session, onSessionChange, showNotice]);
 
   // Handle /invite/:code when arriving from link
@@ -360,26 +360,32 @@ export function SocialHub({
     rideCard: PostRideCard | null;
   }) => {
     if (!session) return;
-    try {
-      const { post, session: next } = await createPost(session, {
+    const author = {
+      id: session.user.id,
+      displayName: myProfile?.displayName || session.user.displayName,
+      nickname: myProfile?.nickname ?? session.user.nickname ?? null,
+      avatarUrl: myProfile?.avatarUrl ?? session.user.avatarUrl ?? null,
+      bikeModel: myProfile?.bikeModel ?? session.user.bikeModel ?? null,
+      isOnline: true,
+    };
+    const { post } = await createPost(
+      session,
+      {
         text: payload.text,
         photos: payload.newPhotos,
         rideCard: payload.rideCard,
-      });
-      if (next.accessToken !== session.accessToken) onSessionChange(next);
-      setMyPosts((prev) => [post, ...prev]);
-      setFeedPosts((prev) => [post, ...prev]);
-      setMyProfile((prev) => (prev ? { ...prev, postsCount: prev.postsCount + 1 } : prev));
-      showNotice('Пост опубликован!');
-    } catch (err) {
-      enqueuePendingPost({
-        text: payload.text,
-        photos: payload.newPhotos,
-        rideCard: payload.rideCard,
-      });
-      showNotice('Нет связи — черновик сохранён и отправится автоматически.', 'err');
-      throw err;
-    }
+      },
+      author
+    );
+    setMyPosts((prev) => (prev.some((p) => p.id === post.id) ? prev : [post, ...prev]));
+    setFeedPosts((prev) => (prev.some((p) => p.id === post.id) ? prev : [post, ...prev]));
+    setMyProfile((prev) => (prev ? { ...prev, postsCount: prev.postsCount + 1 } : prev));
+    const online = getTransportStatus().connected;
+    showNotice(
+      online
+        ? 'Пост сохранён и отправляется!'
+        : 'Сохранено локально — опубликуется при появлении сети.'
+    );
   };
 
   const handleEditPost = async (
@@ -666,7 +672,7 @@ export function SocialHub({
 
         <button
           type="button"
-          onClick={() => void loadAll()}
+          onClick={() => void loadAll(true)}
           disabled={loading}
           aria-label="Обновить"
           className="w-10 h-10 rounded-2xl vh-surface-alt flex items-center justify-center shrink-0"
@@ -853,10 +859,14 @@ export function SocialHub({
           onOpenScanner={() => setScannerOpen(true)}
           onUpdateProfile={async (payload) => {
             try {
-              const res = await updateMyProfile(session, payload);
+              const res = await updateMyProfile(session, payload, myProfile);
               onSessionChange(res.session);
               setMyProfile(res.profile);
-              showNotice('Профиль обновлён!');
+              showNotice(
+                getTransportStatus().connected
+                  ? 'Профиль обновлён!'
+                  : 'Сохранено локально — обновится при появлении сети.'
+              );
             } catch (err) {
               showNotice(err instanceof Error ? err.message : 'Ошибка сохранения.', 'err');
               throw err;
@@ -864,10 +874,14 @@ export function SocialHub({
           }}
           onUploadAvatar={async (dataUrl) => {
             try {
-              const res = await uploadAvatar(session, dataUrl);
+              const res = await uploadAvatar(session, dataUrl, myProfile);
               onSessionChange(res.session);
               setMyProfile(res.profile);
-              showNotice('Аватар обновлён!');
+              showNotice(
+                getTransportStatus().connected
+                  ? 'Аватар обновлён!'
+                  : 'Аватар сохранён локально — загрузится при появлении сети.'
+              );
             } catch (err) {
               showNotice(err instanceof Error ? err.message : 'Ошибка загрузки аватара.', 'err');
               throw err;
@@ -901,7 +915,7 @@ export function SocialHub({
               <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void loadAll()}
+                  onClick={() => void loadAll(true)}
                   className="h-9 px-4 rounded-xl text-xs font-semibold"
                   style={{ backgroundColor: 'var(--vh-accent)', color: 'var(--vh-accent-fg)' }}
                 >

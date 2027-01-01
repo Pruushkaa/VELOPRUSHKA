@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { generateClientId } from '../network/db';
 import type {
   AppSettings,
   BackupData,
@@ -226,6 +227,7 @@ export function seedDatabaseIfNeeded(): Promise<void> {
 }
 
 export async function addRideTransaction(params: {
+  clientId?: string;
   bikeId: number;
   distanceKm: number;
   durationSec?: number;
@@ -240,8 +242,10 @@ export async function addRideTransaction(params: {
   const multiplier = CONDITION_MULTIPLIERS[params.condition];
   const distance = Number(params.distanceKm.toFixed(2));
   const now = new Date().toISOString();
+  const clientId = params.clientId || generateClientId('ride');
 
   const rideObj: Ride = {
+    clientId,
     bikeId: params.bikeId,
     date: now,
     distanceKm: distance,
