@@ -39,7 +39,12 @@ export function MusicSquareWidget({
   const nativeSupported = isNativeMediaSupported();
   const [granted, setGranted] = useState<boolean>(false);
   const [media, setMedia] = useState<ActiveMediaInfo | null>(null);
+  const [artFailed, setArtFailed] = useState(false);
   const [feedback, setFeedback] = useState<'play' | 'pause' | 'next' | 'prev' | null>(null);
+
+  useEffect(() => {
+    setArtFailed(false);
+  }, [media?.albumArt]);
 
   const draggedRef = useRef(false);
   const feedbackTimerRef = useRef<number | null>(null);
@@ -213,11 +218,12 @@ export function MusicSquareWidget({
       }}
     >
       {/* Album Art */}
-      {media.albumArt ? (
+      {media.albumArt && !artFailed ? (
         <img
           src={media.albumArt}
           alt={label}
           draggable={false}
+          onError={() => setArtFailed(true)}
           className="w-full h-full object-cover pointer-events-none transition-opacity duration-200"
           style={{ opacity: media.isPlaying ? 1 : 0.62 }}
         />

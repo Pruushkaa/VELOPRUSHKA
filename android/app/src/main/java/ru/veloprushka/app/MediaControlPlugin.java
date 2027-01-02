@@ -4,10 +4,12 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -20,6 +22,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.List;
 import java.util.Set;
 
@@ -314,9 +317,10 @@ public class MediaControlPlugin extends Plugin {
                 || playbackState == PlaybackState.STATE_BUFFERING;
 
         String artKey = pkg + "|" + title + "|" + artist + "|" + album;
-        if (!artKey.equals(cachedArtKey)) {
+        if (!artKey.equals(cachedArtKey) || cachedArtDataUrl == null) {
+            String extracted = extractArtDataUrl(meta, pkg);
             cachedArtKey = artKey;
-            cachedArtDataUrl = extractArtDataUrl(meta);
+            cachedArtDataUrl = extracted;
         }
 
         JSObject obj = new JSObject();
@@ -334,17 +338,80 @@ public class MediaControlPlugin extends Plugin {
     }
 
     @Nullable
-    private String extractArtDataUrl(@Nullable MediaMetadata meta) {
-        if (meta == null) return null;
-        Bitmap bmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-        if (bmp == null) {
-            bmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ART);
+    private String extractArtDataUrl(@Nullable MediaMetadata meta, String packageName) {
+        // 1. Try direct Bitmap keys from MediaMetadata
+        Bitmap bmp = null;
+        if (meta != null) {
+            bmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (bmp == null) {
+                bmp = meta.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            }
+            if (bmp == null) {
+                bmp = meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            }
         }
-        if (bmp == null || bmp.isRecycled()) return null;
+        if (bmp != null && !bmp.isRecycled()) {
+            String encoded = bitmapToDataUrl(bmp);
+            if (encoded != null) return encoded;
+        }
 
+        // 2. Try URI keys from MediaMetadata (content://, file://, or https://)
+        if (meta != null) {
+            String[] uriKeys = new String[] {
+                    MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+                    MediaMetadata.METADATA_KEY_ART_URI,
+                    MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
+            };
+            for (String key : uriKeys) {
+                String uriStr = meta.getString(key);
+                if (uriStr == null || uriStr.trim().isEmpty()) continue;
+                uriStr = uriStr.trim();
+                if (uriStr.startsWith("https://") || uriStr.startsWith("http://")) {
+                    return uriStr;
+                }
+                Bitmap uriBmp = loadBitmapFromUri(Uri.parse(uriStr));
+                if (uriBmp != null) {
+                    String encoded = bitmapToDataUrl(uriBmp);
+                    uriBmp.recycle();
+                    if (encoded != null) return encoded;
+                }
+            }
+        }
+
+        // 3. Fallback: read active media notification largeIcon (Samsung One UI / Spotify)
+        Bitmap notifBmp = MediaNotificationListener.getLargeIconForPackage(getContext(), packageName);
+        if (notifBmp != null && !notifBmp.isRecycled()) {
+            return bitmapToDataUrl(notifBmp);
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private Bitmap loadBitmapFromUri(Uri uri) {
+        InputStream is = null;
+        try {
+            is = getContext().getContentResolver().openInputStream(uri);
+            if (is == null) return null;
+            return BitmapFactory.decodeStream(is);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (is != null) {
+                try {
+                    is.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private String bitmapToDataUrl(Bitmap bmp) {
         try {
             int w = bmp.getWidth();
             int h = bmp.getHeight();
+            if (w <= 0 || h <= 0) return null;
             Bitmap scaled = bmp;
             if (w > ART_MAX_PX || h > ART_MAX_PX) {
                 float scale = Math.min((float) ART_MAX_PX / w, (float) ART_MAX_PX / h);
