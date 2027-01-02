@@ -12,6 +12,7 @@ import {
   Play,
   Radio,
   RotateCcw,
+  Satellite,
   Square,
   Sun,
   Timer,
@@ -26,6 +27,7 @@ import {
   GpsTrackFilter,
   startBackgroundLocationWatch,
 } from '../services/location';
+import { startGnssStatusWatch, type GnssStatusInfo } from '../services/gnssStatus';
 import {
   ensureNotificationPermission,
   sendOffRouteAlert,
@@ -51,6 +53,7 @@ import type {
   WeatherCondition,
 } from '../types';
 import { LiveMap, type LatLngPoint } from './LiveMap';
+import { MusicSquareWidget } from './MusicSquareWidget';
 import { RideDetailModal } from './RideDetailModal';
 import { AnimatedNumber } from './ui/AnimatedNumber';
 import { hapticMedium } from '../lib/motion';
@@ -118,6 +121,8 @@ export function LiveRideHUD({
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [spoofAlerts, setSpoofAlerts] = useState(0);
   const [signalState, setSignalState] = useState<'ok' | 'weak' | 'spoof'>('ok');
+  const [gnssStatus, setGnssStatus] = useState<GnssStatusInfo | null>(null);
+  const [showSatBreakdown, setShowSatBreakdown] = useState(false);
   const lastCueKmRef = useRef(0);
   const lastSplitNotifKmRef = useRef(0);
   const slowSinceRef = useRef<number | null>(null);
@@ -253,6 +258,29 @@ export function LiveRideHUD({
       void setKeepAwake(false);
     };
   }, [open, keepAwakeEnabled]);
+
+  // Native GNSS satellite count watch (Android GnssStatus.Callback)
+  useEffect(() => {
+    if (!open) {
+      setGnssStatus(null);
+      return;
+    }
+    let stopped = false;
+    let stopFn: (() => Promise<void>) | null = null;
+    startGnssStatusWatch((status) => {
+      if (!stopped) setGnssStatus(status);
+    }).then((stop) => {
+      if (stopped) {
+        void stop();
+      } else {
+        stopFn = stop;
+      }
+    });
+    return () => {
+      stopped = true;
+      if (stopFn) void stopFn();
+    };
+  }, [open]);
 
   // Ask notification permission proactively when split notifications are enabled
   useEffect(() => {
@@ -868,7 +896,7 @@ export function LiveRideHUD({
             {/* AMOLED Pure-Black High-Contrast View */}
             {amoledMode ? (
               <div className="flex-1 flex flex-col justify-between gap-4 py-2">
-                <div className="text-center py-4">
+                <div className="relative text-center py-4">
                   <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-zinc-500">
                     {autoPaused ? 'АВТОПАУЗА' : 'СКОРОСТЬ'}
                   </p>
@@ -876,6 +904,9 @@ export function LiveRideHUD({
                     {speedKmh.toFixed(1)}
                   </p>
                   <p className="text-sm font-bold text-zinc-400 mt-1">КМ/Ч</p>
+                  <div className="absolute right-0 top-1/2 -translate-y-1/2">
+                    <MusicSquareWidget active={open} amoled />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-center">
@@ -923,48 +954,106 @@ export function LiveRideHUD({
             )}
 
             {/* Unified GNSS / Fused Location Status Strip */}
-            <div className="vh-surface-alt rounded-2xl px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
-              <div className="min-w-0">
-                <p className="font-bold flex items-center gap-1.5" style={{ color: 'var(--vh-text)' }}>
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor:
-                        signalState === 'spoof'
-                          ? 'var(--vh-danger)'
-                          : signalState === 'weak'
-                          ? 'var(--vh-warn)'
-                          : 'var(--vh-ok)',
-                    }}
-                  />
-                  GNSS (GPS+ГЛОНАСС+Galileo+Wi-Fi)
-                  {accuracyM !== null ? ` · ±${accuracyM}м` : ''}
-                </p>
-                {spoofAlerts > 0 && (
-                  <p className="font-semibold mt-0.5" style={{ color: 'var(--vh-danger)' }}>
-                    Отсеяно выбросов спуффинга: {spoofAlerts}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setShowSatBreakdown((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setShowSatBreakdown((v) => !v);
+                }
+              }}
+              className="vh-surface-alt rounded-2xl px-3 py-2 text-[10px] cursor-pointer active:opacity-80 transition"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--vh-text)' }}>
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor:
+                          signalState === 'spoof'
+                            ? 'var(--vh-danger)'
+                            : signalState === 'weak'
+                            ? 'var(--vh-warn)'
+                            : 'var(--vh-ok)',
+                      }}
+                    />
+                    <span>
+                      GNSS{accuracyM !== null ? ` · ±${accuracyM}м` : ''}
+                    </span>
+                    {gnssStatus ? (
+                      <span
+                        className="inline-flex items-center gap-1 font-bold tabular-nums"
+                        style={{ color: 'var(--vh-text-muted)' }}
+                      >
+                        · <Satellite className="w-3 h-3" style={{ color: 'var(--vh-ok)' }} />
+                        {gnssStatus.used}/{gnssStatus.total} сп.
+                      </span>
+                    ) : (
+                      <span className="font-semibold" style={{ color: 'var(--vh-text-muted)' }}>
+                        (GPS+ГЛОНАСС+Galileo)
+                      </span>
+                    )}
                   </p>
-                )}
+                  {spoofAlerts > 0 && (
+                    <p className="font-semibold mt-0.5" style={{ color: 'var(--vh-danger)' }}>
+                      Отсеяно выбросов спуффинга: {spoofAlerts}
+                    </p>
+                  )}
+                </div>
+                <span
+                  className="px-2 py-0.5 rounded-lg font-bold shrink-0"
+                  style={{
+                    backgroundColor:
+                      signalState === 'spoof'
+                        ? 'var(--vh-danger-soft)'
+                        : signalState === 'weak'
+                        ? 'var(--vh-warn-soft)'
+                        : 'var(--vh-ok-soft)',
+                    color:
+                      signalState === 'spoof'
+                        ? 'var(--vh-danger)'
+                        : signalState === 'weak'
+                        ? 'var(--vh-warn)'
+                        : 'var(--vh-ok)',
+                  }}
+                >
+                  {signalState === 'spoof' ? 'Фильтр' : signalState === 'weak' ? 'Слабый' : 'Точно'}
+                </span>
               </div>
-              <span
-                className="px-2 py-0.5 rounded-lg font-bold shrink-0"
-                style={{
-                  backgroundColor:
-                    signalState === 'spoof'
-                      ? 'var(--vh-danger-soft)'
-                      : signalState === 'weak'
-                      ? 'var(--vh-warn-soft)'
-                      : 'var(--vh-ok-soft)',
-                  color:
-                    signalState === 'spoof'
-                      ? 'var(--vh-danger)'
-                      : signalState === 'weak'
-                      ? 'var(--vh-warn)'
-                      : 'var(--vh-ok)',
-                }}
-              >
-                {signalState === 'spoof' ? 'Фильтр' : signalState === 'weak' ? 'Слабый' : 'Точно'}
-              </span>
+
+              {showSatBreakdown && (
+                <div
+                  className="mt-2 pt-2 border-t flex items-center justify-between flex-wrap gap-x-2.5 gap-y-1 text-[10px] tabular-nums"
+                  style={{ borderColor: 'var(--vh-border)', color: 'var(--vh-text-muted)' }}
+                >
+                  {gnssStatus ? (
+                    <>
+                      <span>
+                        GPS <strong style={{ color: 'var(--vh-text)' }}>{gnssStatus.gps?.used ?? 0}/{gnssStatus.gps?.total ?? 0}</strong>
+                      </span>
+                      <span>
+                        ГЛОНАСС <strong style={{ color: 'var(--vh-text)' }}>{gnssStatus.glonass?.used ?? 0}/{gnssStatus.glonass?.total ?? 0}</strong>
+                      </span>
+                      <span>
+                        Galileo <strong style={{ color: 'var(--vh-text)' }}>{gnssStatus.galileo?.used ?? 0}/{gnssStatus.galileo?.total ?? 0}</strong>
+                      </span>
+                      <span>
+                        BeiDou <strong style={{ color: 'var(--vh-text)' }}>{gnssStatus.beidou?.used ?? 0}/{gnssStatus.beidou?.total ?? 0}</strong>
+                      </span>
+                      {gnssStatus.avgCn0 > 0 && (
+                        <span>
+                          Сигнал <strong style={{ color: 'var(--vh-text)' }}>{gnssStatus.avgCn0.toFixed(0)} dBHz</strong>
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span>Детализация спутников доступна в Android-приложении при активном GPS.</span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Live Interactive Route Map */}
@@ -977,23 +1066,30 @@ export function LiveRideHUD({
 
             {/* Main Speed Hero */}
             <div className="vh-card p-6 text-center relative overflow-hidden">
-              <p
-                className="text-[11px] font-semibold uppercase tracking-[0.18em] mb-1"
-                style={{ color: 'var(--vh-text-muted)' }}
-              >
-                Скорость
-              </p>
-              <div className="flex items-baseline justify-center gap-2">
-                <AnimatedNumber
-                  value={speedKmh}
-                  decimals={1}
-                  stiffness={220}
-                  damping={28}
-                  className="font-display text-7xl font-black tabular-nums leading-none tracking-tighter"
-                />
-                <span className="text-sm font-medium" style={{ color: 'var(--vh-text-muted)' }}>
-                  км/ч
-                </span>
+              <div className="flex items-center justify-center gap-4">
+                <div className="flex-1 min-w-0">
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-[0.18em] mb-1"
+                    style={{ color: 'var(--vh-text-muted)' }}
+                  >
+                    Скорость
+                  </p>
+                  <div className="flex items-baseline justify-center gap-2">
+                    <AnimatedNumber
+                      value={speedKmh}
+                      decimals={1}
+                      stiffness={220}
+                      damping={28}
+                      className="font-display text-7xl font-black tabular-nums leading-none tracking-tighter"
+                    />
+                    <span className="text-sm font-medium" style={{ color: 'var(--vh-text-muted)' }}>
+                      км/ч
+                    </span>
+                  </div>
+                </div>
+
+                {/* Square Music Cover Widget (tap = play/pause, swipe = next/prev) */}
+                <MusicSquareWidget active={open} />
               </div>
 
               {/* Speed Sparkline */}
