@@ -48,6 +48,21 @@ const TAB_ORDER: Record<TabId, number> = {
   tools: 3,
   social: 4,
 };
+const ACTIVE_TAB_STORAGE_KEY = 'veloprushka_active_tab_v1';
+const VALID_TABS: TabId[] = ['ride', 'garage', 'map', 'tools', 'social'];
+
+function loadSavedActiveTab(): TabId {
+  if (detectInviteCodeFromLocation()) return 'social';
+  try {
+    const raw = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (raw && VALID_TABS.includes(raw as TabId)) {
+      return raw as TabId;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'ride';
+}
 import {
   realtimeClient,
   startNetworkLifecycleMonitor,
@@ -88,9 +103,15 @@ export default function App() {
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() =>
     detectInviteCodeFromLocation()
   );
-  const [activeTab, setActiveTab] = useState<TabId>(() =>
-    detectInviteCodeFromLocation() ? 'social' : 'ride'
-  );
+  const [activeTab, setActiveTab] = useState<TabId>(() => loadSavedActiveTab());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
   const [addRideOpen, setAddRideOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(() =>
@@ -106,7 +127,7 @@ export default function App() {
   const [isSharingLocation, setIsSharingLocation] = useState(false);
   const [focusFriendId, setFocusFriendId] = useState<string | null>(null);
   const [pendingChatPartnerId, setPendingChatPartnerId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState('1.7.2');
+  const [appVersion, setAppVersion] = useState('1.7.3');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);

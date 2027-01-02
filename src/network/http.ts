@@ -396,7 +396,10 @@ export function reportTransportFailure(isOfflineError: boolean): void {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     transportStatus.connected = false;
     transportStatus.state = 'offline';
-  } else if (isOfflineError && transportStatus.consecutiveFailures >= 2) {
+  } else if (
+    (isOfflineError && transportStatus.consecutiveFailures >= 2) ||
+    transportStatus.consecutiveFailures >= 3
+  ) {
     transportStatus.state = 'offline';
   } else if (transportStatus.consecutiveFailures >= 1) {
     transportStatus.state = 'reconnecting';

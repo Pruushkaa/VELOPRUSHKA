@@ -74,6 +74,28 @@ function getWearStyle(ratio: number) {
   };
 }
 
+const GARAGE_SUBTAB_STORAGE_KEY = 'veloprushka_garage_subtab_v1';
+type GarageSubTab = 'components' | 'stats' | 'diagnostics' | 'rides' | 'history';
+const VALID_GARAGE_SUBTABS: GarageSubTab[] = [
+  'components',
+  'stats',
+  'diagnostics',
+  'rides',
+  'history',
+];
+
+function loadSavedGarageSubTab(): GarageSubTab {
+  try {
+    const raw = localStorage.getItem(GARAGE_SUBTAB_STORAGE_KEY);
+    if (raw && VALID_GARAGE_SUBTABS.includes(raw as GarageSubTab)) {
+      return raw as GarageSubTab;
+    }
+  } catch {
+    // ignore
+  }
+  return 'components';
+}
+
 export function GarageTab({
   bikes,
   bike,
@@ -87,7 +109,15 @@ export function GarageTab({
 }: GarageTabProps) {
   const cfg = THEMES[theme];
   const photoInputRef = useRef<HTMLInputElement>(null);
-  const [subTab, setSubTab] = useState<'components' | 'stats' | 'diagnostics' | 'rides' | 'history'>('components');
+  const [subTab, setSubTab] = useState<GarageSubTab>(() => loadSavedGarageSubTab());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GARAGE_SUBTAB_STORAGE_KEY, subTab);
+    } catch {
+      // ignore
+    }
+  }, [subTab]);
   const [selectedRide, setSelectedRide] = useState<Ride | null>(null);
   const [visibleRidesCount, setVisibleRidesCount] = useState(12);
   const [visibleHistoryCount, setVisibleHistoryCount] = useState(12);

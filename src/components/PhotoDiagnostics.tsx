@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
   HelpCircle,
+  ImagePlus,
   ScanLine,
   Sparkles,
   Trash2,
@@ -164,34 +165,105 @@ async function analyzeImageTone(dataUrl: string): Promise<string> {
   });
 }
 
+const DIAG_DRAFT_KEY = 'veloprushka_diag_draft_v1';
+const DIAG_DRAFT_MAX_AGE_MS = 15 * 60 * 1000;
+
+interface DiagDraft {
+  modalOpen: boolean;
+  partType: DiagnosticPartType;
+  selectedSymptoms: string[];
+  savedAt: number;
+}
+
+function loadDiagDraft(): DiagDraft | null {
+  try {
+    const raw = localStorage.getItem(DIAG_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DiagDraft;
+    if (!parsed || typeof parsed.savedAt !== 'number') return null;
+    if (Date.now() - parsed.savedAt > DIAG_DRAFT_MAX_AGE_MS) {
+      localStorage.removeItem(DIAG_DRAFT_KEY);
+      return null;
+    }
+    if (!parsed.modalOpen) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveDiagDraft(draft: Omit<DiagDraft, 'savedAt'> | null): void {
+  try {
+    if (!draft || !draft.modalOpen) {
+      localStorage.removeItem(DIAG_DRAFT_KEY);
+      return;
+    }
+    localStorage.setItem(
+      DIAG_DRAFT_KEY,
+      JSON.stringify({ ...draft, savedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function PhotoDiagnostics({ bike, records }: PhotoDiagnosticsProps) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [partType, setPartType] = useState<DiagnosticPartType>('chain');
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+  const initialDraft = useRef<DiagDraft | null>(loadDiagDraft()).current;
+  const [modalOpen, setModalOpen] = useState(() => Boolean(initialDraft?.modalOpen));
+  const [partType, setPartType] = useState<DiagnosticPartType>(
+    () => initialDraft?.partType ?? 'chain'
+  );
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
   const [colorHint, setColorHint] = useState('');
-  const [selectedSymptoms, setSelectedSymptoms] = useState<string[]>([]);
+  const [photoError, setPhotoError] = useState('');
+  const [selectedSymptoms, setSelectedSymptoms] = useState<string[]>(
+    () => initialDraft?.selectedSymptoms ?? []
+  );
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    saveDiagDraft(modalOpen ? { modalOpen, partType, selectedSymptoms } : null);
+  }, [modalOpen, partType, selectedSymptoms]);
 
   const openAnalyzer = (part: DiagnosticPartType) => {
     setPartType(part);
     setPhotoDataUrl('');
     setColorHint('');
+    setPhotoError('');
     setSelectedSymptoms([]);
     setModalOpen(true);
+  };
+
+  const closeAnalyzer = () => {
+    setModalOpen(false);
+    setPhotoError('');
+    saveDiagDraft(null);
+  };
+
+  const triggerPicker = (kind: 'camera' | 'gallery') => {
+    setPhotoError('');
+    // Persist immediately before Android launches external camera/gallery activity
+    saveDiagDraft({ modalOpen: true, partType, selectedSymptoms });
+    if (kind === 'camera') cameraRef.current?.click();
+    else galleryRef.current?.click();
   };
 
   const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setPhotoError('');
     try {
-      const compressed = await compressPostPhoto(file, 1280, 0.8);
+      const compressed = await compressPostPhoto(file, 1024, 0.78);
       setPhotoDataUrl(compressed);
       const hint = await analyzeImageTone(compressed);
       setColorHint(hint);
-    } catch {
-      // ignore invalid image
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'Не удалось обработать фото. Попробуйте ещё раз.'
+      );
     }
   };
 
@@ -244,6 +316,7 @@ export function PhotoDiagnostics({ bike, records }: PhotoDiagnosticsProps) {
         createdAt: new Date().toISOString(),
       });
       setModalOpen(false);
+      saveDiagDraft(null);
     } finally {
       setSaving(false);
     }
@@ -365,7 +438,7 @@ export function PhotoDiagnostics({ bike, records }: PhotoDiagnosticsProps) {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setModalOpen(false)}
+              onClick={closeAnalyzer}
               className="absolute inset-0 bg-black/60 backdrop-blur-sm"
             />
             <motion.div
@@ -386,7 +459,7 @@ export function PhotoDiagnostics({ bike, records }: PhotoDiagnosticsProps) {
                   </p>
                 </div>
                 <button
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeAnalyzer}
                   className="w-8 h-8 rounded-full vh-surface-alt flex items-center justify-center"
                   style={{ color: 'var(--vh-text-muted)' }}
                 >
@@ -415,38 +488,82 @@ export function PhotoDiagnostics({ bike, records }: PhotoDiagnosticsProps) {
                 ))}
               </div>
 
-              {/* Photo Picker */}
+              {/* Photo Pickers: separate Camera & Gallery so Android WebView handles both cleanly */}
               <input
-                ref={fileRef}
+                ref={cameraRef}
                 type="file"
                 accept="image/*"
                 capture="environment"
                 onChange={handlePhotoPick}
                 className="hidden"
               />
+              <input
+                ref={galleryRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoPick}
+                className="hidden"
+              />
               {photoDataUrl ? (
                 <div className="relative rounded-2xl overflow-hidden border" style={{ borderColor: 'var(--vh-border)' }}>
                   <img src={photoDataUrl} alt="Осмотр" className="w-full h-48 object-cover" />
-                  <button
-                    onClick={() => fileRef.current?.click()}
-                    className="absolute bottom-2.5 right-2.5 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md text-white text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <Camera className="w-3.5 h-3.5" /> Переснять
-                  </button>
+                  <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => triggerPicker('gallery')}
+                      className="px-2.5 py-1.5 rounded-full bg-black/60 backdrop-blur-md text-white text-xs font-bold flex items-center gap-1"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" /> Галерея
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerPicker('camera')}
+                      className="px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md text-white text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Camera className="w-3.5 h-3.5" /> Переснять
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="w-full h-32 rounded-2xl border border-dashed flex flex-col items-center justify-center gap-2 transition"
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triggerPicker('camera')}
+                    className="h-28 rounded-2xl border border-dashed flex flex-col items-center justify-center gap-2 transition"
+                    style={{
+                      borderColor: 'var(--vh-accent-border)',
+                      backgroundColor: 'var(--vh-accent-soft)',
+                      color: 'var(--vh-accent)',
+                    }}
+                  >
+                    <Camera className="w-6 h-6" />
+                    <span className="text-xs font-bold">Камера</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerPicker('gallery')}
+                    className="h-28 rounded-2xl border border-dashed flex flex-col items-center justify-center gap-2 transition vh-surface-alt"
+                    style={{
+                      borderColor: 'var(--vh-border)',
+                      color: 'var(--vh-text)',
+                    }}
+                  >
+                    <ImagePlus className="w-6 h-6" style={{ color: 'var(--vh-accent)' }} />
+                    <span className="text-xs font-bold">Галерея</span>
+                  </button>
+                </div>
+              )}
+
+              {photoError && (
+                <div
+                  className="rounded-xl px-3 py-2 text-xs font-medium"
                   style={{
-                    borderColor: 'var(--vh-accent-border)',
-                    backgroundColor: 'var(--vh-accent-soft)',
-                    color: 'var(--vh-accent)',
+                    backgroundColor: 'var(--vh-danger-soft)',
+                    color: 'var(--vh-danger)',
                   }}
                 >
-                  <Camera className="w-6 h-6" />
-                  <span className="text-xs font-bold">Сделать или выбрать фото узла</span>
-                </button>
+                  {photoError}
+                </div>
               )}
 
               {colorHint && (

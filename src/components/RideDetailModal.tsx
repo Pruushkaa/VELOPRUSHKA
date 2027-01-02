@@ -45,6 +45,7 @@ export function RideDetailModal({
 }: RideDetailModalProps) {
   const cfg = THEMES[theme];
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const cardSectionRef = useRef<HTMLDivElement>(null);
 
   const [showCardBuilder, setShowCardBuilder] = useState(false);
   const [cardPhoto, setCardPhoto] = useState<string | null>(null);
@@ -142,8 +143,12 @@ export function RideDetailModal({
         if (!cancelled) setCardPreview(url);
       })
       .catch(() => {});
+    const scrollTimer = window.setTimeout(() => {
+      cardSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 80);
     return () => {
       cancelled = true;
+      window.clearTimeout(scrollTimer);
     };
   }, [showCardBuilder, ride, bike, cardPhoto, privacyTrimMeters]);
 
@@ -172,8 +177,13 @@ export function RideDetailModal({
         privacyTrimMeters,
       });
       setShareStatus(res === 'shared' ? 'Карточка отправлена!' : 'PNG скачан на устройство.');
-    } catch {
-      setShareStatus('Не удалось поделиться карточкой.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/cancel/i.test(msg)) {
+        setShareStatus(null);
+      } else {
+        setShareStatus('Не удалось поделиться карточкой.');
+      }
     } finally {
       setSharing(false);
     }
@@ -406,7 +416,11 @@ export function RideDetailModal({
 
             {/* Share Card Builder */}
             {showCardBuilder && (
-              <div className="vh-surface-alt rounded-2xl p-3 space-y-2.5 border" style={{ borderColor: 'var(--vh-accent-border)' }}>
+              <div
+                ref={cardSectionRef}
+                className="vh-surface-alt rounded-2xl p-3 space-y-2.5 border"
+                style={{ borderColor: 'var(--vh-accent-border)' }}
+              >
                 {cardPreview && (
                   <img
                     src={cardPreview}
@@ -473,14 +487,32 @@ export function RideDetailModal({
                   hapticLight();
                   setShowCardBuilder((v) => !v);
                 }}
-                className="flex-1 h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 transition active:scale-[0.98]"
+                className="h-11 px-4 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border transition active:scale-[0.98]"
+                style={{
+                  backgroundColor: 'var(--vh-surface-alt)',
+                  borderColor: 'var(--vh-border)',
+                  color: 'var(--vh-text)',
+                }}
+              >
+                <ImagePlus className="w-4 h-4" style={{ color: 'var(--vh-accent)' }} />
+                {showCardBuilder ? 'Скрыть' : 'Карточка'}
+              </button>
+
+              <button
+                type="button"
+                disabled={sharing}
+                onClick={() => {
+                  hapticLight();
+                  void handleShare();
+                }}
+                className="flex-1 h-11 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] disabled:opacity-60"
                 style={{
                   backgroundColor: 'var(--vh-accent)',
                   color: 'var(--vh-accent-fg)',
                 }}
               >
                 <Share2 className="w-4 h-4" />
-                {showCardBuilder ? 'Скрыть карточку' : 'Карточка'}
+                {sharing ? 'Готовим...' : 'Поделиться'}
               </button>
 
               {onDelete && ride.id && (
@@ -498,6 +530,12 @@ export function RideDetailModal({
                 </button>
               )}
             </div>
+            {shareStatus && !showCardBuilder && (
+              <p className="text-[11px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--vh-ok)' }}>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {shareStatus}
+              </p>
+            )}
         </>
       )}
     </BottomSheet>

@@ -188,7 +188,7 @@ export async function sharePngDataUrl(params: {
     await Share.share({
       title,
       text,
-      url: saved.uri,
+      files: [saved.uri],
       dialogTitle: 'Поделиться карточкой поездки',
     });
     return 'shared';
