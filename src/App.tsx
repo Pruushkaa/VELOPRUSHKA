@@ -127,7 +127,7 @@ export default function App() {
   const [isSharingLocation, setIsSharingLocation] = useState(false);
   const [focusFriendId, setFocusFriendId] = useState<string | null>(null);
   const [pendingChatPartnerId, setPendingChatPartnerId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState('1.7.3');
+  const [appVersion, setAppVersion] = useState('1.7.4');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -426,6 +426,8 @@ export default function App() {
         }}
       />
 
+      <NetworkStatusBanner />
+
       <main className="flex-1 w-full max-w-md mx-auto px-4 pt-4 pb-28 space-y-4">
         <AnimatePresence mode="wait">
           <motion.div
@@ -527,8 +529,6 @@ export default function App() {
           </motion.div>
         </AnimatePresence>
       </main>
-
-      <NetworkStatusBanner />
 
       <BottomNav
         activeTab={activeTab}

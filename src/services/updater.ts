@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import { apiClient, getNetworkConfig, normalizeNetworkError } from '../network';
 
 export const GITHUB_REPO = 'Pruushkaa/VELOPRUSHKA';
-const FALLBACK_APP_VERSION = '1.7.3';
+const FALLBACK_APP_VERSION = '1.7.4';
 const SKIP_STORAGE_KEY = 'veloprushka_update_skipped_v1';
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -88,6 +88,8 @@ interface GitHubReleaseResponse {
   tag_name?: string;
   name?: string;
   body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   published_at?: string;
   html_url?: string;
   assets?: GitHubReleaseAsset[];
@@ -249,7 +251,32 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
       };
     }
 
-    const release = (await response.json()) as GitHubReleaseResponse;
+    const rawPayload = (await response.json()) as GitHubReleaseResponse | GitHubReleaseResponse[];
+    let release: GitHubReleaseResponse | null = null;
+
+    if (Array.isArray(rawPayload)) {
+      const candidates = rawPayload.filter(
+        (r) =>
+          !r.draft &&
+          typeof r.tag_name === 'string' &&
+          /^\D*\d+\.\d+/.test(r.tag_name.trim())
+      );
+      candidates.sort((a, b) =>
+        compareSemver(normalizeVersion(b.tag_name ?? ''), normalizeVersion(a.tag_name ?? ''))
+      );
+      release = candidates[0] ?? null;
+    } else if (rawPayload && typeof rawPayload === 'object') {
+      release = rawPayload;
+    }
+
+    if (!release) {
+      return {
+        status: 'error',
+        currentVersion,
+        message: 'Релизы обновлений пока не найдены.',
+      };
+    }
+
     const tagName = release.tag_name?.trim() ?? '';
     const latestVersion = normalizeVersion(tagName);
 

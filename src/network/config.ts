@@ -27,7 +27,7 @@ const SAFE_DEFAULT_GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/sear
 const SAFE_DEFAULT_ROUTING_URL = 'https://router.project-osrm.org/route/v1/bicycle';
 const SAFE_DEFAULT_RAINVIEWER_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const SAFE_DEFAULT_UPDATES_URL =
-  'https://api.github.com/repos/Pruushkaa/VELOPRUSHKA/releases/latest';
+  'https://api.github.com/repos/Pruushkaa/VELOPRUSHKA/releases?per_page=10';
 
 export interface NetworkConfigOverrides {
   publicUrl?: string;

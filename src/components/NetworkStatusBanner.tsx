@@ -60,16 +60,16 @@ export function NetworkStatusBanner({ onRetry }: NetworkStatusBannerProps) {
     <AnimatePresence>
       {visible && (
         <motion.div
-          initial={{ opacity: 0, y: -12 }}
+          initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -12 }}
+          exit={{ opacity: 0, y: -8 }}
           transition={springSmooth}
-          className="fixed top-2 left-1/2 -translate-x-1/2 z-[90] w-[calc(100%-2rem)] max-w-sm safe-pt pointer-events-none"
+          className="w-full max-w-md mx-auto px-4 pt-2.5 z-20"
           role="status"
           aria-live="polite"
         >
           <div
-            className="pointer-events-auto rounded-2xl border shadow-lg backdrop-blur-md text-[11px] font-semibold overflow-hidden"
+            className="rounded-2xl border shadow-sm backdrop-blur-md text-[11px] font-semibold overflow-hidden"
             style={{
               backgroundColor: isOffline ? 'var(--vh-danger-soft)' : 'var(--vh-warn-soft)',
               borderColor: isOffline ? 'var(--vh-danger)' : 'var(--vh-warn)',
